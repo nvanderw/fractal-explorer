@@ -1,6 +1,20 @@
 use std::sync::mpsc;
 use std::{io, thread};
 
+/// Starts a named thread; wasm threads are created by JS (see `wasm_threads`) and cannot be joined.
+#[cfg_attr(target_arch = "wasm32", expect(clippy::unnecessary_wraps, reason = "JS thread creation cannot fail here"))]
+pub fn spawn_thread(name: &str, job: impl FnOnce() + Send + 'static) -> io::Result<Option<thread::JoinHandle<()>>> {
+  #[cfg(not(target_arch = "wasm32"))]
+  {
+    thread::Builder::new().name(name.to_owned()).spawn(job).map(Some)
+  }
+  #[cfg(target_arch = "wasm32")]
+  {
+    crate::wasm_threads::spawn(name, Box::new(job));
+    Ok(None)
+  }
+}
+
 pub trait Task: Send + 'static {
   type Output: Send;
   fn run(self) -> Self::Output;
@@ -27,14 +41,14 @@ where
   {
     let (task_sender, task_receiver) = mpsc::sync_channel::<T>(1);
 
-    let join_handle = thread::Builder::new().name(format!("ThreadWorker {id}")).spawn(move || {
+    let join_handle = spawn_thread(&format!("ThreadWorker {id}"), move || {
       while let Ok(task) = task_receiver.recv() {
         let result = task.run();
         completion_handler.on_complete(id, result);
       }
     })?;
 
-    Ok(Self { task_sender: Some(task_sender), join_handle: Some(join_handle) })
+    Ok(Self { task_sender: Some(task_sender), join_handle })
   }
 
   pub fn work_on(&self, task: T) -> Result<(), mpsc::TrySendError<T>> {

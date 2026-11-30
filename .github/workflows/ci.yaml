@@ -37,6 +37,7 @@ jobs:
       check-lint-markdown: ${{ steps.detect.outputs.check-lint-markdown }}
       check-lint-python: ${{ steps.detect.outputs.check-lint-python }}
       check-lint-rust: ${{ steps.detect.outputs.check-lint-rust }}
+      check-lint-wasm: ${{ steps.detect.outputs.check-lint-wasm }}
       check-lint-toml: ${{ steps.detect.outputs.check-lint-toml }}
       check-types-python: ${{ steps.detect.outputs.check-types-python }}
       check-types-ts: ${{ steps.detect.outputs.check-types-ts }}
@@ -45,6 +46,7 @@ jobs:
       check-tests-rust: ${{ steps.detect.outputs.check-tests-rust }}
       check-tests-ui: ${{ steps.detect.outputs.check-tests-ui }}
       build-release: ${{ steps.detect.outputs.build-release }}
+      build-static-site: ${{ steps.detect.outputs.build-static-site }}
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@v7
@@ -278,6 +280,35 @@ jobs:
         run: |
           cargo clippy --all-targets -- -D warnings
 
+  check-lint-wasm:
+    name: 🕸️ check-lint-wasm / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-format-rust
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.check-lint-wasm == 'true' &&
+      (needs.check-format-rust.result == 'success' || needs.determine-which-jobs.outputs.check-format-rust != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🦀 Set up Rust nightly for wasm threads
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: nightly
+          components: clippy, rust-src
+          targets: wasm32-unknown-unknown
+      - name: ✨ Check lint (clippy, wasm32 threads)
+        run: |
+          python -m tools.wasm.build --lint
+
   check-lint-toml:
     name: 👷 check-lint-toml / 🐧 ubuntu
     runs-on: ubuntu-latest
@@ -402,6 +433,7 @@ jobs:
         run: |
           python -m unittest discover -s tools/ci -t . -p "test_*.py" -v
           python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
+          python -m unittest discover -s tools/wasm -t . -p "test_*.py" -v
           python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
   check-tests-rust:
@@ -493,6 +525,45 @@ jobs:
           cargo test --features embed-assets
           cargo build --release --features embed-assets
 
+  build-static-site:
+    name: 🕸️ build-static-site / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    needs:
+      - determine-which-jobs
+      - check-lint-html
+      - check-types-ts
+      - check-lint-wasm
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.determine-which-jobs.outputs.build-static-site == 'true' &&
+      (needs.check-lint-html.result == 'success' || needs.determine-which-jobs.outputs.check-lint-html != 'true') &&
+      (needs.check-types-ts.result == 'success' || needs.determine-which-jobs.outputs.check-types-ts != 'true') &&
+      (needs.check-lint-wasm.result == 'success' || needs.determine-which-jobs.outputs.check-lint-wasm != 'true')
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@v7
+      - name: 🐸 Set up Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🐍 Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          install-deps: "false"
+      - name: 🦀 Set up Rust nightly for wasm threads
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: nightly
+          components: clippy, rust-src
+          targets: wasm32-unknown-unknown
+      - name: 🏗️ Build the static site (wasm renderer plus UI)
+        run: |
+          python -m tools.wasm.build --install
+          python -m tools.wasm.build
+          npx vite build fractal-explorer-ui --mode static
+
   # Single required status gate and workflow scorecard
   ci-gate:
     name: 🏁 ci-gate / 🐧 ubuntu
@@ -510,6 +581,7 @@ jobs:
       - check-lint-markdown
       - check-lint-python
       - check-lint-rust
+      - check-lint-wasm
       - check-lint-toml
       - check-types-python
       - check-types-ts
@@ -518,6 +590,7 @@ jobs:
       - check-tests-rust
       - check-tests-ui
       - build-release
+      - build-static-site
     if: always()
     steps:
       - name: 🛒 Checkout repo

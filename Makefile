@@ -124,6 +124,12 @@ help:
 	@echo "  build-server-release   - Build production UI bundle and embedded release binary"
 	@echo "  build-server-dev       - Build debug Rust server binary"
 	@echo ""
+	@echo "Static site (UI + wasm renderer, no server):"
+	@echo "  install-wasm-toolchain - Install nightly, rust-src, wasm32 target and wasm-bindgen-cli (WSL on Windows)"
+	@echo "  build-wasm             - Build the shared-memory wasm renderer and JS glue"
+	@echo "  build-static-site      - Build the complete static site into target/ui-static"
+	@echo "  run-static-dev         - Serve the static site with Vite (cross-origin isolated)"
+	@echo ""
 	@echo "Checks & Linting:"
 	@echo "  check                  - Run all checks (CI sync, spelling, format, types, lint, tests, embed)"
 	@echo "  check-embed            - Build production UI and verify Rust embed-assets lint/tests"
@@ -138,6 +144,7 @@ clean-all: clean
 
 clean:
 	$(CARGO) clean
+	$(RM) $(UI_ROOT_DIR)/src/generated
 	$(RM) $(patsubst %.json,%.tsbuildinfo,$(ALL_TSCONFIG_FILES))
 
 ## Server & UI
@@ -148,6 +155,10 @@ clean:
 	build-server-release \
 	build-server-dev \
 	build-ui \
+	build-wasm \
+	build-static-site \
+	run-static-dev \
+	install-wasm-toolchain \
 
 run-server-release: build-server-release
 	$(SYSTEM_PYTHON) -m tools.launcher.release
@@ -163,6 +174,20 @@ build-server-dev:
 
 build-ui: check-types-ts
 	$(VITE) build $(UI_ROOT_DIR)
+
+## Static site: the whole app (UI + wasm renderer) with no server. Nightly Rust; the wasm step runs in WSL on Windows.
+
+install-wasm-toolchain:
+	$(SYSTEM_PYTHON) -m tools.wasm.build --install
+
+build-wasm:
+	$(SYSTEM_PYTHON) -m tools.wasm.build
+
+build-static-site: build-wasm check-types-ts
+	$(VITE) build $(UI_ROOT_DIR) --mode static
+
+run-static-dev: build-wasm $(NODE_DEPENDENCIES_SENTINEL)
+	$(VITE) $(UI_ROOT_DIR) --mode static
 
 ## Development Dependencies
 
@@ -220,6 +245,7 @@ $(VENV_PYTHON):
 	check-lint-python \
 	fix-lint-python \
 	check-lint-rust \
+	check-lint-wasm \
 	fix-lint-rust \
 	check-lint-toml \
 	check-tests-linters \
@@ -240,7 +266,7 @@ check-format: check-format-oxfmt check-format-python check-format-rust check-for
 
 check-types: check-types-python check-types-ts
 
-check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-toml
+check-lint: check-lint-css check-lint-html check-lint-ts check-lint-markdown check-lint-python check-lint-rust check-lint-wasm check-lint-toml
 
 check-tests: check-tests-linters check-tests-python check-tests-rust check-tests-ui
 
@@ -326,6 +352,9 @@ fix-lint-python: $(VENV_REQUIREMENTS_SENTINEL)
 check-lint-rust:
 	$(CLIPPY) --all-targets -- -D warnings
 
+check-lint-wasm:
+	$(SYSTEM_PYTHON) -m tools.wasm.build --lint
+
 fix-lint-rust:
 	$(CLIPPY) --fix --all-targets --allow-dirty --allow-staged
 
@@ -340,6 +369,7 @@ check-tests-linters: $(NODE_DEPENDENCIES_SENTINEL)
 check-tests-python:
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/ci -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s tools/launcher -t . -p "test_*.py" -v
+	$(SYSTEM_PYTHON) -m unittest discover -s tools/wasm -t . -p "test_*.py" -v
 	$(SYSTEM_PYTHON) -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v
 
 check-tests-rust:

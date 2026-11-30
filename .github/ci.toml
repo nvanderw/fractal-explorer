@@ -44,6 +44,11 @@ with = { components = "clippy" }
 name = "🦀 Set up Rust stable"
 uses = "./.github/actions/setup-rust"
 
+[toolchains.rust-wasm]
+name = "🦀 Set up Rust nightly for wasm threads"
+uses = "./.github/actions/setup-rust"
+with = { toolchain = "nightly", components = "clippy, rust-src", targets = "wasm32-unknown-unknown" }
+
 [path_groups]
 node = [
   "fractal-explorer-ui/package.json",
@@ -54,6 +59,7 @@ python = [
   "requirements-dev.txt",
 ]
 rust = [
+  ".cargo/config.toml",
   "Cargo.lock",
   "Cargo.toml",
   "fractal_explorer/Cargo.toml",
@@ -251,6 +257,20 @@ step_name = "✨ Check lint (clippy)"
 run = ["cargo clippy --all-targets -- -D warnings"]
 
 [[jobs]]
+id = "check-lint-wasm"
+emoji = "🕸️"
+toolchains = ["python-base", "rust-wasm"]
+needs = ["check-format-rust"]
+paths = [
+  "**/*.rs",
+  ".clippy.toml",
+  "tools/wasm/**",
+  "@rust",
+]
+step_name = "✨ Check lint (clippy, wasm32 threads)"
+run = ["python -m tools.wasm.build --lint"]
+
+[[jobs]]
 id = "check-lint-toml"
 emoji = "👷"
 toolchains = ["python"]
@@ -331,6 +351,7 @@ step_name = "⚗️ Run Python unit tests"
 run = [
   'python -m unittest discover -s tools/ci -t . -p "test_*.py" -v',
   'python -m unittest discover -s tools/launcher -t . -p "test_*.py" -v',
+  'python -m unittest discover -s tools/wasm -t . -p "test_*.py" -v',
   'python -m unittest discover -s .agents/skills/review-loop/scripts -t .agents/skills/review-loop/scripts -p "test_*.py" -v',
 ]
 
@@ -391,4 +412,31 @@ run = [
   "cargo clippy --all-targets --features embed-assets -- -D warnings",
   "cargo test --features embed-assets",
   "cargo build --release --features embed-assets",
+]
+
+[[jobs]]
+id = "build-static-site"
+emoji = "🕸️"
+toolchains = ["node", "python-base", "rust-wasm"]
+needs = [
+  "check-lint-html",
+  "check-types-ts",
+  "check-lint-wasm",
+]
+paths = [
+  "fractal_explorer/**",
+  "fractal-explorer-ui/**",
+  ".clippy.toml",
+  "LICENSE",
+  "README.md",
+  "tools/wasm/**",
+  "tsconfig.base.json",
+  "@node",
+  "@rust",
+]
+step_name = "🏗️ Build the static site (wasm renderer plus UI)"
+run = [
+  "python -m tools.wasm.build --install",
+  "python -m tools.wasm.build",
+  "npx vite build fractal-explorer-ui --mode static",
 ]

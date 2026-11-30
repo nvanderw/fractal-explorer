@@ -24,9 +24,8 @@ use axum::routing::get;
 use futures::sink::SinkExt;
 use futures::stream::{SplitSink, SplitStream, StreamExt};
 
-use self::cartesian_space::{Point, Size};
-use self::render::{PassMask, RenderHandle};
-use self::server::{ClientMessage, ServerMessage, encode_frame, static_handler};
+use self::render::RenderHandle;
+use self::server::{ClientMessage, ClientSize, ServerMessage, encode_frame, handle_client_message, static_handler};
 
 const DEFAULT_MAX_THREADS: usize = 8;
 const MAX_THREADS_CAP: usize = 128;
@@ -51,28 +50,6 @@ impl AppState {
     if self.is_active_client(client_id) {
       self.renderer.pause();
     }
-  }
-}
-
-#[derive(Debug, Default)]
-struct ClientSize {
-  packed: AtomicU64,
-}
-
-impl ClientSize {
-  #[expect(clippy::cast_possible_truncation, reason = "low 32 bits store packed height")]
-  fn load(&self) -> Option<Size<u32>> {
-    let raw = self.packed.load(Ordering::Acquire);
-    if raw == 0 {
-      return None;
-    }
-    Some(Size::new((raw >> 32) as u32, raw as u32))
-  }
-
-  fn store(&self, size: Size<u32>) {
-    assert!(size.width > 0 && size.height > 0, "client resize dimensions must be non-zero");
-    let raw = (u64::from(size.width) << 32) | u64::from(size.height);
-    self.packed.store(raw, Ordering::Release);
   }
 }
 
@@ -144,25 +121,6 @@ async fn handle_incoming_messages(
   }
 }
 
-fn handle_client_message(renderer: &RenderHandle, client_size: &ClientSize, client_message: ClientMessage) {
-  match client_message {
-    ClientMessage::Resize { width, height } => {
-      let size = Size { width, height };
-      client_size.store(size);
-      renderer.set_size(size);
-    }
-    ClientMessage::Pan { dx, dy } => renderer.pan(Point { x: dx, y: dy }),
-    ClientMessage::Zoom { x, y, delta } => renderer.zoom(Point { x, y }, delta),
-    ClientMessage::ResetView => renderer.reset_view(),
-    ClientMessage::FractalSettings { fractal } => renderer.set_fractal_settings(fractal.into()),
-    ClientMessage::RenderSettings { max_iterations, strategy, pass_mask } => {
-      renderer.set_render_settings(max_iterations, strategy.into(), PassMask::new(pass_mask));
-    }
-    ClientMessage::ColorSettings { palette } => renderer.set_color_settings(palette.into()),
-    ClientMessage::ThreadSettings { thread_count } => renderer.set_thread_count(thread_count),
-  }
-}
-
 async fn send_frames(
   mut sender: SplitSink<WebSocket, Message>,
   app_state: &AppState,
@@ -199,6 +157,8 @@ mod tests {
   use std::time::Instant;
 
   use super::*;
+  use crate::cartesian_space::Size;
+  use crate::render::PassMask;
   use crate::server::RenderStrategyDescriptor;
 
   #[test]

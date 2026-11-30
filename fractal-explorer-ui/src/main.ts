@@ -1,10 +1,13 @@
 import { type ServerMessage, type WorkerMessage } from "./api.ts";
 import { assert } from "./assert.ts";
+import { ensureCrossOriginIsolation } from "./isolation.ts";
 import { initializeKeyboardController } from "./keyboard.controller.ts";
 import * as Message from "./message.types.ts";
 import { initializeMouseController } from "./mouse.controller.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "./viewport.ts";
+
+await ensureCrossOriginIsolation();
 
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");

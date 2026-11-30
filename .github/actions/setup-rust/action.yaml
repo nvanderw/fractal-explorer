@@ -10,6 +10,10 @@ inputs:
     description: Optional rustup components (e.g. clippy or rustfmt)
     required: false
     default: ""
+  targets:
+    description: Optional comma-separated rustup targets (e.g. wasm32-unknown-unknown)
+    required: false
+    default: ""
   cache:
     description: Whether to enable Swatinem/rust-cache
     required: false
@@ -23,11 +27,13 @@ runs:
       uses: dtolnay/rust-toolchain@stable
       with:
         components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
     - name: 🦀 Set up Rust nightly
       if: inputs.toolchain == 'nightly'
       uses: dtolnay/rust-toolchain@nightly
       with:
         components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
     - name: 🗄️ Cache Cargo artifacts
       if: inputs.cache == 'true'
       uses: Swatinem/rust-cache@v2

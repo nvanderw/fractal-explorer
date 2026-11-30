@@ -31,6 +31,10 @@ four non-negotiable engineering laws:
     non-analytic, or transcendental formulas.
   - Use single-reference dynamic perturbation rebasing (`|z| < |delta|` rebase to `Z_0`) when AST analysis proves a unique
     critical point, reserving multi-reference passes for multi-critical ASTs.
+- **Pixel memory is deliberately unsafe (`safe_image.rs`, ironic name kept):** `SafeImage` is plain `u32` memory with no
+  atomics (wasm atomics are seq-cst: ~17x slower stores). Workers write disjoint `SafeImageView` regions; readers tolerate
+  stale pixels. `unsafe` is allowed only in `safe_image.rs` and `wasm_threads.rs`, each via `#[expect(unsafe_code, reason)]`
+  with a `// SAFETY:` comment per block (`undocumented_unsafe_blocks`)—never crate-wide, never `#[allow]`.
 
 ### 2. Relentless Simplification, SLAP, & Zero Dependency Bloat
 
@@ -55,6 +59,11 @@ four non-negotiable engineering laws:
   in `server/` (`api.rs`, `assets.rs`, `frame_encoder.rs`) and `main.rs`, converting DTOs via `From`. Domain (`fractals`,
   `render`) and foundational (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) modules **never** depend upward or
   import `server`, `axum`, or `serde`.
+- **Static site (wasm threads):** `src/lib.rs` (wasm32-only `cdylib`) re-declares the shared domain and `server/` wire modules;
+  only `wasm_api.rs` (wasm-bindgen exports) and `wasm_threads.rs` (JS thread hook) are wasm-specific. Rust owns scheduling and
+  work stealing; JS only starts workers (`thread.worker.ts`). `thread_worker::spawn_thread` is the sole thread seam.
+  Native-only deps stay under `cfg(not(target_arch = "wasm32"))`. UI backends (`websocket`/`wasm.backend.ts`) share
+  `backend.ts`.
 - **UI & Web Worker separation:**
   - `index.html` defines only static shell landmarks; `style.css` owns layout, `:focus-visible`, and `:root` `--color-*` vars.
   - `settings/ui.utils.ts` owns **all** `document.createElement` calls (`eslint/no-restricted-properties`); raw HTML sinks
@@ -98,6 +107,7 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
   `make check-types-python`, `make check-lint-python`, `make check-tests-python`, `make check-ci`, `make check-spelling`,
   `make check-lint-markdown`, `make check-lint-toml`. Keep `.github/ci.toml` `paths` aligned when adding files (`make fix`
   regenerates `.github/workflows/ci.yaml`).
+- **Static site:** `make install-wasm-toolchain` once, then `make build-static-site` (nightly; runs in WSL on Windows).
 - **Builds vs. launchers:** Use `make build-server-dev` or `make build-server-release` (`make check-embed` if a running binary
   locks `fractal_explorer.exe`). Never run `make run-server-dev` / `make run-server-release` expecting synchronous exit.
 - **Fresh-context review gate (`.agents/skills/review-loop/`):** Required after `make check` on concurrency, numerical/VM,
@@ -124,11 +134,11 @@ Always use `Makefile` targets (on Windows PowerShell, chain with `; if ($LastExi
   `foo/bar.rs`, keep child `mod` declarations private, and re-export minimal facades via `pub use`. Use `let`-chains,
   **struct-style enum variants (`Variant { field: Type }`)** (never tuple variants), `const fn` on pure constructors/getters,
   `test_`-prefixed `#[test]` functions, and alphabetical `#[derive(Clone, Copy, Debug, Eq, PartialEq)]`.
-- **Strict lints & safety (`Cargo.toml`):** `unsafe_code = "forbid"`, plus `clippy::all`, `pedantic`, `nursery`, and `cargo`
-  under `-D warnings`. Widen numbers via `From` (`f64::from(x)`—never `as`); reserve `as` strictly for bounded narrowing paired
-  with a narrow `#[expect(clippy::cast_possible_truncation, reason = "...")]` (`#[allow]` is denied), preferring `div_ceil`,
-  `try_from`, `saturating_*`, or `wrapping_*`. Never call `.unwrap()`, `dbg!`, `todo!`, or `unimplemented!`—use
-  `.expect("lowercase invariant")` and bind ignored results with `let _ = ...`.
+- **Strict lints & safety (`Cargo.toml`):** `unsafe_code = "deny"` (see the `unsafe` budget below), plus `clippy::all`,
+  `pedantic`, `nursery`, and `cargo` under `-D warnings`. Widen numbers via `From` (`f64::from(x)`—never `as`); reserve `as`
+  strictly for bounded narrowing paired with a narrow `#[expect(clippy::cast_possible_truncation, reason = "...")]` (`#[allow]`
+  is denied), preferring `div_ceil`, `try_from`, `saturating_*`, or `wrapping_*`. Never call `.unwrap()`, `dbg!`, `todo!`, or
+  `unimplemented!`—use `.expect("lowercase invariant")` and bind ignored results with `let _ = ...`.
 
 ### TypeScript, HTML, & CSS (`fractal-explorer-ui/`, `tools/linters/`)
 

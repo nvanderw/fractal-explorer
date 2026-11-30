@@ -14,7 +14,10 @@
     },
     {
       "languageId": "javascript,typescript",
-      "dictionaries": ["css", "html", "node", "npm", "typescript"]
+      "dictionaries": ["css", "html", "node", "npm", "typescript"],
+      /* cSpell:disable */
+      "words": ["COEP", "COOP"]
+      /* cSpell:enable */
     },
     {
       "languageId": "makefile",
@@ -24,12 +27,15 @@
       "languageId": "markdown,plaintext",
       "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
-      "words": ["bivariate", "docstrings", "pauldelbrot"]
+      "words": ["bivariate", "cdylib", "docstrings", "Embedder", "pauldelbrot", "Zbuild"]
       /* cSpell:enable */
     },
     {
       "languageId": "python",
-      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates"]
+      "dictionaries": ["npm", "python", "python-common", "rust", "rust-crates"],
+      /* cSpell:disable */
+      "words": ["pipefail", "wslpath", "Zbuild"]
+      /* cSpell:enable */
     },
     {
       "languageId": "rust",
@@ -42,7 +48,7 @@
       "languageId": "toml",
       "dictionaries": ["npm", "python", "rust", "typescript"],
       /* cSpell:disable */
-      "words": ["codegen", "docstrings", "ipynb"]
+      "words": ["cdylib", "codegen", "docstrings", "ipynb", "rustflags", "Zbuild"]
       /* cSpell:enable */
     },
     {
@@ -51,6 +57,12 @@
     }
   ],
   "overrides": [
+    {
+      "filename": ".gitignore",
+      /* cSpell:disable */
+      "words": ["bindgen"]
+      /* cSpell:enable */
+    },
     {
       "filename": ".clippy.toml",
       /* cSpell:disable */

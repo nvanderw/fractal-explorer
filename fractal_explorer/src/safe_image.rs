@@ -1,36 +1,54 @@
+#![expect(unsafe_code, reason = "plain pixel stores: atomics cost ~17x on wasm and nothing else ever aliases a written pixel")]
+
+use std::cell::UnsafeCell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::Rgb;
 
 const _: () = assert!(usize::BITS >= u32::BITS);
 
-/// A lock-free image buffer backed by `AtomicU32` pixels for concurrent disjoint-region rendering and streaming.
+/// A plain `u32` pixel buffer shared by many render workers without any synchronization.
+///
+/// Soundness is by construction: every writer owns a disjoint `SafeImageView` region (views only ever split or shrink), so no
+/// pixel is written by two threads. Readers (frame encoder, canvas) may observe stale pixels but never torn ones, because
+/// aligned `u32` stores are single instructions on every supported target.
 #[derive(Debug)]
 pub struct SafeImage {
-  buffer: Box<[AtomicU32]>,
+  buffer: Box<[UnsafeCell<u32>]>,
   size: Size<u32>,
 }
+
+// SAFETY: writes are confined to disjoint views and concurrent readers tolerate stale pixels (see the type docs).
+unsafe impl Sync for SafeImage {}
 
 impl SafeImage {
   pub fn new(size: Size<u32>) -> Self {
     assert!(size.width > 0 && size.height > 0, "image dimensions must be non-zero");
     let buffer_size = usize::try_from(size.area()).expect("image area fits in usize");
-    let buffer = (0..buffer_size).map(|_| AtomicU32::new(0)).collect::<Vec<_>>().into_boxed_slice();
+    let buffer = (0..buffer_size).map(|_| UnsafeCell::new(0)).collect::<Vec<_>>().into_boxed_slice();
     Self { buffer, size }
   }
 
+  #[cfg(not(target_arch = "wasm32"))]
   pub const fn pixel_count(&self) -> usize {
     self.buffer.len()
   }
 
+  #[cfg(not(target_arch = "wasm32"))]
   pub fn pixels(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
-    self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
+    // SAFETY: racing with a writer can only yield a stale or fresh whole `u32`.
+    self.buffer.iter().map(|pixel| unsafe { pixel.get().read() })
   }
 
   pub const fn size(&self) -> Size<u32> {
     self.size
+  }
+
+  /// Address of the first pixel; the browser reads pixels in place from shared wasm memory.
+  #[cfg(target_arch = "wasm32")]
+  pub const fn as_ptr(&self) -> *const u32 {
+    UnsafeCell::raw_get(self.buffer.as_ptr()).cast_const()
   }
 
   pub fn as_view(self: &Arc<Self>) -> SafeImageView {
@@ -58,7 +76,8 @@ impl SafeImageView {
   pub fn set_pixel(&self, point: Point<u32>, color: Rgb) {
     debug_assert!(point.x < self.bounds.size.width && point.y < self.bounds.size.height, "pixel out of view bounds");
     let index = self.start_offset + (point.y as usize) * self.stride + (point.x as usize);
-    self.image.buffer[index].store(color.to_u32(), Ordering::Relaxed);
+    // SAFETY: callers pass in-view points by construction (checked in debug), and views never overlap.
+    unsafe { self.image.buffer[index].get().write(color.to_u32()) };
   }
 
   /// Fills a rectangular region (in view-local coordinates) with the specified color, clipped to the view bounds.
@@ -74,9 +93,9 @@ impl SafeImageView {
 
     let mut offset = self.start_offset + (y as usize) * self.stride + (x as usize);
     for _ in 0..height {
-      for pixel in &self.image.buffer[offset..offset + width] {
-        pixel.store(color_val, Ordering::Relaxed);
-      }
+      let row = &self.image.buffer[offset..offset + width];
+      // SAFETY: `UnsafeCell<u32>` is `repr(transparent)`, and this row lies inside the view, which no other thread writes.
+      unsafe { std::slice::from_raw_parts_mut(UnsafeCell::raw_get(row.as_ptr()), width).fill(color_val) };
       offset += self.stride;
     }
   }
@@ -289,7 +308,7 @@ mod tests {
           for y in 0..view.bounds().size.height {
             for x in 0..view.bounds().size.width {
               let global_index = view.start_offset + (y as usize) * view.stride + (x as usize);
-              assert_eq!(image.buffer[global_index].load(Ordering::Relaxed), 0);
+              assert_eq!(image.pixels().nth(global_index), Some(0));
               view.set_pixel(Point::new(x, y), marker);
             }
           }

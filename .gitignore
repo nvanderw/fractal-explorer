@@ -13,6 +13,9 @@ node_modules/
 # Rust build output
 target/
 
+# Generated wasm-bindgen glue (`make build-wasm`)
+fractal-explorer-ui/src/generated/
+
 # Linting and formatting artifacts
 .ruff_cache
 .rumdl_cache

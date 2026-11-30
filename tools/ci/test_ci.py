@@ -14,6 +14,7 @@ from tools.ci import agents_md, config, detect, gate, generator
 
 COMPOSITE_JOB_TARGETS: dict[str, tuple[str, ...]] = {
   "build-release": ("build-ui", "check-embed", "build-server-release"),
+  "build-static-site": ("install-wasm-toolchain", "build-wasm", "build-static-site"),
 }
 
 MAKEFILE_VAR_RE = re.compile(r"\$\(([A-Za-z0-9_]+)\)")
@@ -276,10 +277,18 @@ run = ["echo a"]
     scheduled = {item.job.id for item in rust_only_plan.decisions if item.run}
     self.assertEqual(
       scheduled,
-      {"check-spelling", "check-format-rust", "check-lint-rust", "check-tests-rust", "build-release"},
+      {
+        "check-spelling",
+        "check-format-rust",
+        "check-lint-rust",
+        "check-lint-wasm",
+        "check-tests-rust",
+        "build-release",
+        "build-static-site",
+      },
     )
     summary = detect.render_detection_summary(rust_only_plan)
-    self.assertIn("**5 / 19**", summary)
+    self.assertIn("**7 / 21**", summary)
     self.assertIn("`fractal_explorer/src/main.rs`", summary)
 
     with patch.object(detect.subprocess, "check_output", return_value="old/a.ts\0new/a.ts\0") as mock_git:

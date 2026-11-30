@@ -8,6 +8,7 @@ use super::renderer::{Command, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
 use crate::fractals::Fractal;
 use crate::palette::Palette;
+use crate::thread_worker::spawn_thread;
 
 #[derive(Debug)]
 pub struct RenderHandle {
@@ -21,21 +22,19 @@ impl RenderHandle {
   pub fn new(max_threads: usize) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let config = Arc::new(Mutex::new(RenderConfig::new(max_threads)));
+    let render_config = RenderConfig::new(max_threads);
+    let workers = Renderer::spawn_workers(render_config.max_threads(), &sender);
+    let config = Arc::new(Mutex::new(render_config));
 
     let state_clone = Arc::clone(&frame_state);
     let config_clone = Arc::clone(&config);
-    let sender_clone = sender.clone();
 
-    let join_handle = thread::Builder::new()
-      .name("Renderer".to_owned())
-      .spawn(move || {
-        let mut renderer = Renderer::new(config_clone, state_clone, &sender_clone, receiver);
-        renderer.run();
-      })
-      .expect("failed to spawn Renderer thread");
+    let join_handle = spawn_thread("Renderer", move || {
+      Renderer::new(config_clone, state_clone, workers, receiver).run();
+    })
+    .expect("failed to spawn Renderer thread");
 
-    Self { frame_state, config, sender, join_handle: Some(join_handle) }
+    Self { frame_state, config, sender, join_handle }
   }
 
   pub fn config(&self) -> RenderConfig {

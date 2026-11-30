@@ -96,22 +96,25 @@ pub struct Renderer {
 }
 
 impl Renderer {
-  pub fn new(
-    shared_config: Arc<Mutex<RenderConfig>>,
-    frame_state: Arc<Mutex<FrameState>>,
-    sender: &mpsc::Sender<Message>,
-    receiver: mpsc::Receiver<Message>,
-  ) -> Self {
-    let config = shared_config.lock().expect("failed to lock render config").clone();
-    let max_threads = config.max_threads();
-    let workers = (0..max_threads)
+  /// Workers are spawned by the caller because browsers only start nested threads from a thread that is not blocked.
+  pub fn spawn_workers(max_threads: usize, sender: &mpsc::Sender<Message>) -> Box<[ThreadWorker<RenderTask>]> {
+    (0..max_threads)
       .map(|id| {
         let completion_handler = WorkerCompletionHandler { sender: sender.clone() };
         ThreadWorker::spawn(id, completion_handler).expect("failed to spawn ThreadWorker")
       })
       .collect::<Vec<_>>()
-      .into_boxed_slice();
-    let available_workers = (0..max_threads).collect();
+      .into_boxed_slice()
+  }
+
+  pub fn new(
+    shared_config: Arc<Mutex<RenderConfig>>,
+    frame_state: Arc<Mutex<FrameState>>,
+    workers: Box<[ThreadWorker<RenderTask>]>,
+    receiver: mpsc::Receiver<Message>,
+  ) -> Self {
+    let config = shared_config.lock().expect("failed to lock render config").clone();
+    let available_workers = (0..config.max_threads()).collect();
 
     Self {
       config,
@@ -340,7 +343,8 @@ mod tests {
     config.set_thread_count(thread_count);
     let shared_config = Arc::new(Mutex::new(config));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer = Renderer::new(shared_config, frame_state, &sender, receiver);
+    let workers = Renderer::spawn_workers(max_threads, &sender);
+    let mut renderer = Renderer::new(shared_config, frame_state, workers, receiver);
     let _ = renderer.apply_command(Command::SetSize { size: Size::new(16, 16) });
     renderer
   }
@@ -448,7 +452,8 @@ mod tests {
     let (sender, receiver) = mpsc::channel();
     let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
-    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, &sender, receiver);
+    let workers = Renderer::spawn_workers(2, &sender);
+    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, workers, receiver);
     let size = Size::new(16, 16);
     let mut last_idle = None;
 

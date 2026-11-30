@@ -1,6 +1,23 @@
+import { resolve } from "node:path";
+
 import { defineConfig } from "vite";
 
-export default defineConfig({
+const TERSER_NAME_CACHE = {};
+
+const ISOLATION_HEADERS = {
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Opener-Policy": "same-origin",
+};
+
+// The service worker is a second entry so it keeps a fixed, un-hashed name at the site root.
+function rollupInput(mode: string): Record<string, string> {
+  const input = { index: resolve(import.meta.dirname, "index.html") };
+  if (mode !== "static") return input;
+  return { ...input, "coi-service-worker": resolve(import.meta.dirname, "src/worker/coi.service-worker.ts") };
+}
+
+// `--mode static` ships the renderer as wasm for static hosting; the default mode talks to the native server.
+export default defineConfig(({ mode }) => ({
   base: "./",
   css: {
     transformer: "lightningcss",
@@ -8,15 +25,28 @@ export default defineConfig({
   worker: {
     format: "es",
   },
+  resolve: {
+    alias: {
+      "fractal-wasm": resolve(import.meta.dirname, "src/generated/fractal_wasm.js"),
+    },
+  },
   build: {
-    outDir: "../target/ui-dist",
+    outDir: mode === "static" ? "../target/ui-static" : "../target/ui-dist",
     emptyOutDir: true,
     target: "esnext",
+    rollupOptions: {
+      input: rollupInput(mode),
+      output: {
+        entryFileNames: chunk => (chunk.name === "coi-service-worker" ? "[name].js" : "assets/[name]-[hash].js"),
+      },
+    },
     modulePreload: {
       polyfill: false,
     },
     minify: "terser",
     terserOptions: {
+      // Shared so `_`-suffixed properties mangle identically in every chunk and worker (e.g. the lazily loaded wasm backend).
+      nameCache: TERSER_NAME_CACHE,
       ecma: 2020,
       module: true,
       toplevel: true,
@@ -43,6 +73,7 @@ export default defineConfig({
     },
   },
   server: {
+    headers: mode === "static" ? ISOLATION_HEADERS : {},
     proxy: {
       "/ws": {
         target: "ws://127.0.0.1:3000",
@@ -51,4 +82,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

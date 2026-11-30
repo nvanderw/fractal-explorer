@@ -1,11 +1,12 @@
 import { type ClientMessage, type ServerMessage, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
-import { decodeFrame } from "./frame.decoder.ts";
+import { type Backend, type BackendSink } from "./backend.ts";
+import { type DecodedFrame } from "./frame.decoder.ts";
 import { OverlayRenderer } from "./overlay.renderer.ts";
+import { startWebSocketBackend } from "./websocket.backend.ts";
 
 interface ClientState {
-  readonly webSocket_: WebSocket;
   readonly fractalCanvas_: OffscreenCanvas;
   readonly fractalContext_: OffscreenCanvasRenderingContext2D;
   imageData_: ImageData;
@@ -13,8 +14,17 @@ interface ClientState {
   readonly overlay_: OverlayRenderer;
 }
 
+// `static` builds ship the renderer to the browser as wasm; other builds stream frames from the native server.
+async function startBackend(sink: BackendSink): Promise<Backend> {
+  if (import.meta.env.MODE === "static") {
+    return (await import("./wasm.backend.ts")).startWasmBackend(sink);
+  }
+  return startWebSocketBackend(sink);
+}
+
 class FractalClient {
   private state_: ClientState | undefined = undefined;
+  private backend_: Backend | undefined = undefined;
   private frameRequested_ = false;
   private fractalDirty_ = false;
 
@@ -56,26 +66,24 @@ class FractalClient {
     }
   };
 
-  private readonly handleSocketMessage_ = (event: MessageEvent): void => {
-    if (typeof event.data === "string") {
-      const message = JSON.parse(event.data) as ServerMessage;
+  private readonly sink_: BackendSink = {
+    onInit_: (message: ServerMessage): void => {
       globalThis.postMessage(message);
-      return;
-    }
-    assert(this.state_, "handleSocketMessage_ called before initialization");
-    const frame = decodeFrame(event.data as ArrayBuffer);
-    if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
+    },
+    onFrame_: (frame: DecodedFrame): void => {
+      assert(this.state_, "onFrame_ called before initialization");
+      if (frame.width_ !== this.state_.fractalCanvas_.width || frame.height_ !== this.state_.fractalCanvas_.height) return;
 
-    this.state_.buffer_.set(frame.pixels_);
-    this.fractalDirty_ = true;
-    this.state_.overlay_.updateTelemetry_(frame, globalThis.performance.now());
-    this.scheduleFrame_();
-  };
-
-  private readonly handleSocketClose_ = (): void => {
-    assert(this.state_, "handleSocketClose_ called before initialization");
-    this.state_.overlay_.clear_();
-    this.scheduleFrame_();
+      this.state_.buffer_.set(frame.pixels_);
+      this.fractalDirty_ = true;
+      this.state_.overlay_.updateTelemetry_(frame, globalThis.performance.now());
+      this.scheduleFrame_();
+    },
+    onClose_: (): void => {
+      assert(this.state_, "onClose_ called before initialization");
+      this.state_.overlay_.clear_();
+      this.scheduleFrame_();
+    },
   };
 
   private init_(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number): void {
@@ -83,22 +91,22 @@ class FractalClient {
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     const overlay = new OverlayRenderer(overlayCanvas, pixelRatio);
 
-    const webSocket = new WebSocket(`ws://${globalThis.location.host}/ws/stream_fractal`);
-    webSocket.binaryType = "arraybuffer";
-    webSocket.addEventListener("message", this.handleSocketMessage_);
-    webSocket.addEventListener("close", this.handleSocketClose_);
-
     const imageData = fractalContext.createImageData(fractalCanvas.width, fractalCanvas.height);
     const buffer = new Uint32Array(imageData.data.buffer);
 
     this.state_ = {
-      webSocket_: webSocket,
       fractalCanvas_: fractalCanvas,
       fractalContext_: fractalContext,
       imageData_: imageData,
       buffer_: buffer,
       overlay_: overlay,
     };
+
+    void this.connectBackend_();
+  }
+
+  private async connectBackend_(): Promise<void> {
+    this.backend_ = await startBackend(this.sink_);
   }
 
   private scheduleFrame_(): void {
@@ -139,11 +147,7 @@ class FractalClient {
   }
 
   private sendClientMessage_(message: ClientMessage): void {
-    assert(this.state_, "sendClientMessage_ called before initialization");
-    const ws = this.state_.webSocket_;
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(message));
-    }
+    this.backend_?.send_(message);
   }
 }
 
