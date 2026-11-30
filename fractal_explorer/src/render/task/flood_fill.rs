@@ -281,6 +281,10 @@ impl FloodFillWork {
     &self.image
   }
 
+  pub const fn pass_index(&self) -> usize {
+    self.pass_index
+  }
+
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     count_grid_remaining_samples(self.image.bounds().size, self.pass_index, passes, self.state.as_deref())
   }

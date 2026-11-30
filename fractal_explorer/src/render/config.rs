@@ -22,6 +22,8 @@ pub struct RenderConfig {
   pub strategy: RenderStrategy,
   pub passes: PassMask,
   pub palette: Arc<Palette>,
+  pub gpu_enabled: bool,
+  gpu_available: bool,
   max_threads: usize,
   thread_count: usize,
 }
@@ -36,9 +38,25 @@ impl RenderConfig {
       strategy: RenderStrategy::default(),
       passes: PassMask::DEFAULT,
       palette: Arc::new(Palette::default()),
+      gpu_enabled: true,
+      gpu_available: false,
       max_threads,
       thread_count,
     }
+  }
+
+  /// Marks the host as able to run GPU jobs (a WebGPU device exists).
+  pub const fn with_gpu_available(mut self) -> Self {
+    self.gpu_available = true;
+    self
+  }
+
+  pub const fn gpu_available(&self) -> bool {
+    self.gpu_available
+  }
+
+  pub const fn gpu_active(&self) -> bool {
+    self.gpu_available && self.gpu_enabled
   }
 
   pub const fn max_threads(&self) -> usize {

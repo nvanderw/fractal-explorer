@@ -16,7 +16,7 @@
       "languageId": "javascript,typescript",
       "dictionaries": ["css", "html", "node", "npm", "typescript"],
       /* cSpell:disable */
-      "words": ["COEP", "COOP"]
+      "words": ["COEP", "COOP", "wgsl", "WGSL", "Workgroups"]
       /* cSpell:enable */
     },
     {
@@ -27,7 +27,7 @@
       "languageId": "markdown,plaintext",
       "dictionaries": ["css", "fonts", "html", "npm", "python", "rust", "rust-crates", "typescript"],
       /* cSpell:disable */
-      "words": ["bivariate", "cdylib", "docstrings", "Embedder", "pauldelbrot", "Zbuild"]
+      "words": ["bivariate", "cdylib", "docstrings", "Embedder", "pauldelbrot", "wgsl", "Zbuild"]
       /* cSpell:enable */
     },
     {
@@ -41,7 +41,7 @@
       "languageId": "rust",
       "dictionaries": ["rust", "rust-crates"],
       /* cSpell:disable */
-      "words": ["deque"]
+      "words": ["bigfixed", "deque", "Misiurewicz", "rposition", "WGSL"]
       /* cSpell:enable */
     },
     {
@@ -57,6 +57,12 @@
     }
   ],
   "overrides": [
+    /* cSpell:disable */
+    {
+      "filename": "**/*.wgsl",
+      "words": ["xffu"]
+    },
+    /* cSpell:enable */
     {
       "filename": ".gitignore",
       /* cSpell:disable */

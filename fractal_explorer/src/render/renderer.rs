@@ -4,9 +4,12 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::RenderConfig;
 use super::frame::{FrameState, SplitLine, cropped_regions};
+use super::gpu::{self, GpuJob, GpuLink, GpuScene};
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork, TaskControl};
+use super::view::PixelView;
 use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use crate::fractals::ReferenceOrbit;
 use crate::safe_image::{SafeImage, SafeImageView};
 use crate::thread_worker::{CompletionHandler, ThreadWorker};
 
@@ -51,14 +54,14 @@ impl ViewportState {
   }
 
   fn update_space(&mut self, mutate: impl FnOnce(&mut CartesianSpace)) -> bool {
-    let before = self.cartesian_space;
+    let before = self.cartesian_space.clone();
     mutate(&mut self.cartesian_space);
     self.cartesian_space != before
   }
 }
 
-fn partition_viewport(image: &Arc<SafeImage>, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
-  let mut sub_images = vec![image.as_view()];
+fn partition_view(view: SafeImageView, thread_count: usize) -> (Vec<SafeImageView>, Vec<SplitLine>) {
+  let mut sub_images = vec![view];
   let mut initial_splits = Vec::with_capacity(thread_count.saturating_sub(1));
 
   while sub_images.len() < thread_count {
@@ -90,6 +93,10 @@ pub struct Renderer {
   frame_state: Arc<Mutex<FrameState>>,
   has_valid_render: bool,
   workers: Box<[ThreadWorker<RenderTask>]>,
+  gpu: Option<Arc<GpuLink>>,
+  gpu_in_use: bool,
+  scene: Option<Arc<GpuScene>>,
+  view: Option<PixelView>,
   receiver: mpsc::Receiver<Message>,
   available_workers: Vec<usize>,
   active_tasks: HashMap<usize, ActiveTask>,
@@ -111,10 +118,11 @@ impl Renderer {
     shared_config: Arc<Mutex<RenderConfig>>,
     frame_state: Arc<Mutex<FrameState>>,
     workers: Box<[ThreadWorker<RenderTask>]>,
+    gpu: Option<Arc<GpuLink>>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
     let config = shared_config.lock().expect("failed to lock render config").clone();
-    let available_workers = (0..config.max_threads()).collect();
+    let available_workers = (0..workers.len() + usize::from(gpu.is_some())).collect();
 
     Self {
       config,
@@ -123,6 +131,10 @@ impl Renderer {
       frame_state,
       has_valid_render: false,
       workers,
+      gpu,
+      gpu_in_use: false,
+      scene: None,
+      view: None,
       receiver,
       available_workers,
       active_tasks: HashMap::new(),
@@ -149,6 +161,35 @@ impl Renderer {
     }
   }
 
+  /// The GPU is worker `workers.len()`, one past the last CPU thread.
+  fn gpu_id(&self) -> usize {
+    self.workers.len()
+  }
+
+  /// Whether the render in progress runs on the GPU: it exists, is switched on, and f32 can still resolve the zoom depth.
+  const fn gpu_active(&self) -> bool {
+    self.gpu_in_use
+  }
+
+  fn worker_limit(&self) -> usize {
+    self.config.thread_count() + usize::from(self.gpu_active())
+  }
+
+  fn release_worker(&mut self, worker_id: usize) {
+    self.available_workers.push(worker_id);
+  }
+
+  /// Takes any idle worker. The GPU sits in the same pool as the CPU threads and is skipped only while it is switched off.
+  fn take_worker(&mut self) -> usize {
+    let (gpu_id, gpu_active) = (self.gpu_id(), self.gpu_active());
+    let position = self.available_workers.iter().rposition(|&id| id != gpu_id || gpu_active).expect("no available worker");
+    self.available_workers.remove(position)
+  }
+
+  fn all_workers_idle(&self) -> bool {
+    self.available_workers.len() == self.workers.len() + usize::from(self.gpu.is_some())
+  }
+
   fn active_controls(&self) -> impl Iterator<Item = Arc<TaskControl>> + '_ {
     self.active_tasks.values().map(|task| Arc::clone(&task.control))
   }
@@ -161,10 +202,10 @@ impl Renderer {
         self.start_worker(worker_id, split.left_work);
         let (split_line, remaining_bounds) = match split.right_work {
           Some(right_work) => {
-            assert!(self.active_tasks.len() < self.config.thread_count(), "split exceeded configured thread_count");
+            assert!(self.active_tasks.len() < self.worker_limit(), "split exceeded the configured worker limit");
             let right_bounds = right_work.image().bounds();
             let (split_seam, combined_bounds) = SplitLine::between_and_union(left_bounds, right_bounds);
-            let other_worker_id = self.available_workers.pop().expect("no available worker for split right_work");
+            let other_worker_id = self.take_worker();
             self.start_worker(other_worker_id, right_work);
             (Some(split_seam), combined_bounds)
           }
@@ -180,7 +221,7 @@ impl Renderer {
       }
       RenderResult::Complete => {
         let completed_bounds = self.active_tasks.remove(&worker_id).expect("completed worker must be active").bounds;
-        self.available_workers.push(worker_id);
+        self.release_worker(worker_id);
         if !self.active_tasks.is_empty() {
           self.schedule_splits();
         }
@@ -194,7 +235,7 @@ impl Renderer {
     let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
     let mut splits_in_flight = self.active_tasks.values().filter(|task| task.control.is_splitting()).count();
 
-    while self.active_tasks.len() + splits_in_flight < self.config.thread_count() {
+    while self.active_tasks.len() + splits_in_flight < self.worker_limit() {
       let Some(slowest_task) = self
         .active_tasks
         .values()
@@ -286,10 +327,10 @@ impl Renderer {
   /// Blocks until all workers are available, collecting any other messages received in the meantime.
   fn wait_for_workers(&mut self) -> Vec<Message> {
     let mut messages = Vec::new();
-    while self.available_workers.len() < self.config.max_threads() {
+    while !self.all_workers_idle() {
       let message = self.receiver.recv().expect("failed to receive message");
       match message {
-        Message::WorkerAvailable { worker_id, result: _ } => self.available_workers.push(worker_id),
+        Message::WorkerAvailable { worker_id, result: _ } => self.release_worker(worker_id),
         _ => messages.push(message),
       }
     }
@@ -298,11 +339,19 @@ impl Renderer {
   }
 
   fn render(&mut self) {
-    let image = Arc::clone(&self.viewport.as_ref().expect("render requires initialized viewport").image);
-    let (sub_images, initial_splits) = partition_viewport(&image, self.config.thread_count());
+    let viewport = self.viewport.as_ref().expect("render requires initialized viewport");
+    let (image, space) = (Arc::clone(&viewport.image), viewport.cartesian_space.clone());
+    self.gpu_in_use = self.gpu.is_some() && self.config.gpu_active() && space.scale_inv() >= gpu::MIN_SCALE;
+    let orbit = (space.is_deep() || self.gpu_in_use).then(|| Arc::new(self.reference_orbit(&space)));
+    let size = image.size();
+    self.view = Some(PixelView::new(&space, size.width, size.height, orbit.as_ref()));
+    if let Some(orbit) = orbit.as_ref().filter(|_| self.gpu_in_use) {
+      self.scene = Some(Arc::new(GpuScene::new(&self.config, &space, orbit, size)));
+    }
+    let (sub_images, initial_splits) = partition_view(image.as_view(), self.worker_limit());
 
     for sub_image in sub_images {
-      let worker_id = self.available_workers.pop().expect("no available worker");
+      let worker_id = self.take_worker();
       self.start_worker(worker_id, RenderWork::new(sub_image, self.config.strategy, self.config.passes));
     }
 
@@ -310,12 +359,29 @@ impl Renderer {
     self.frame_state.lock().expect("failed to lock frame state").start_render(image, self.active_controls(), initial_splits);
   }
 
+  /// One high-precision orbit per render; shallow views keep the cheap `f64` orbit.
+  fn reference_orbit(&self, space: &CartesianSpace) -> ReferenceOrbit {
+    let (fractal, max_iterations) = (self.config.fractal, self.config.max_iterations);
+    if space.is_deep() {
+      return ReferenceOrbit::deep(fractal, space.center(), max_iterations);
+    }
+    ReferenceOrbit::shallow(fractal, Point::new(space.center().x.to_f64(), space.center().y.to_f64()), max_iterations)
+  }
+
   fn start_worker(&mut self, worker_id: usize, work: RenderWork) {
-    let cartesian_space = self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space;
+    let view = self.view.clone().expect("worker task requires a view");
     let bounds = work.image().bounds();
     let can_split = bounds.size.area() > 1;
+    if worker_id == self.gpu_id() {
+      let control = Arc::new(TaskControl::new(work.banded_remaining_samples(self.config.passes), can_split));
+      let scene = Arc::clone(self.scene.as_ref().expect("gpu work requires a scene"));
+      self.gpu.as_ref().expect("gpu worker exists").submit(GpuJob::new(scene, &work, Arc::clone(&control)));
+      let _ = self.active_tasks.insert(worker_id, ActiveTask { control, bounds });
+      return;
+    }
+
     let control = Arc::new(TaskControl::new(work.count_remaining_samples(self.config.passes), can_split));
-    let task = RenderTask { config: self.config.clone(), work, cartesian_space, control: Arc::clone(&control) };
+    let task = RenderTask { config: self.config.clone(), work, view, control: Arc::clone(&control) };
 
     self.workers[worker_id].work_on(task).expect("failed to work on task");
     let _ = self.active_tasks.insert(worker_id, ActiveTask { control, bounds });
@@ -344,8 +410,10 @@ mod tests {
     let shared_config = Arc::new(Mutex::new(config));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let workers = Renderer::spawn_workers(max_threads, &sender);
-    let mut renderer = Renderer::new(shared_config, frame_state, workers, receiver);
+    let mut renderer = Renderer::new(shared_config, frame_state, workers, None, receiver);
     let _ = renderer.apply_command(Command::SetSize { size: Size::new(16, 16) });
+    let space = renderer.viewport.as_ref().expect("viewport exists after SetSize").cartesian_space.clone();
+    renderer.view = Some(PixelView::shallow(&space));
     renderer
   }
 
@@ -443,8 +511,8 @@ mod tests {
     for _ in 0..60 {
       let _ = renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 });
     }
-    assert!(!renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 }));
-    assert!(!renderer.apply_command(Command::Pan { offset: Point::new(1.0, 1.0) }));
+    assert!(renderer.apply_command(Command::Zoom { center: Point::new(4.0, 4.0), delta: -500.0 }), "zoom has no depth floor");
+    assert!(!renderer.apply_command(Command::Pan { offset: Point::new(0.0, 0.0) }));
   }
 
   #[test]
@@ -453,7 +521,7 @@ mod tests {
     let shared_config = Arc::new(Mutex::new(RenderConfig::new(2)));
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let workers = Renderer::spawn_workers(2, &sender);
-    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, workers, receiver);
+    let mut renderer = Renderer::new(Arc::clone(&shared_config), frame_state, workers, None, receiver);
     let size = Size::new(16, 16);
     let mut last_idle = None;
 

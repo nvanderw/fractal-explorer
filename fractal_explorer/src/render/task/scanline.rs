@@ -19,6 +19,14 @@ impl ScanlineWork {
     &self.image
   }
 
+  pub const fn pass_index(&self) -> usize {
+    self.pass_index
+  }
+
+  pub const fn start_row(&self) -> u32 {
+    self.start.y
+  }
+
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     let size = self.image.bounds().size;
     PASSES[self.pass_index].samples_remaining(self.start, size)
@@ -62,7 +70,7 @@ impl ScanlineWork {
     Ok(())
   }
 
-  fn split(mut self, passes: PassMask) -> (Self, Option<Self>) {
+  pub fn split(mut self, passes: PassMask) -> (Self, Option<Self>) {
     if self.pass_index == passes.last_pass() {
       if self.start.y > 0 {
         self.image = self.image.discard_top_rows(self.start.y);

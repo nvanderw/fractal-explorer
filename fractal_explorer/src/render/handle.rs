@@ -3,6 +3,7 @@ use std::thread;
 
 use super::config::{RenderConfig, RenderStrategy};
 use super::frame::{FrameSnapshot, FrameState};
+use super::gpu::GpuLink;
 use super::pass::PassMask;
 use super::renderer::{Command, Message, Renderer};
 use crate::cartesian_space::{Point, Size};
@@ -15,26 +16,37 @@ pub struct RenderHandle {
   frame_state: Arc<Mutex<FrameState>>,
   config: Arc<Mutex<RenderConfig>>,
   sender: mpsc::Sender<Message>,
+  #[cfg_attr(not(any(test, target_arch = "wasm32")), expect(dead_code, reason = "only the browser (wasm) consumes GPU jobs"))]
+  gpu_link: Option<Arc<GpuLink>>,
   join_handle: Option<thread::JoinHandle<()>>,
 }
 
 impl RenderHandle {
-  pub fn new(max_threads: usize) -> Self {
+  pub fn new(max_threads: usize, gpu_available: bool) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(FrameState::new()));
     let render_config = RenderConfig::new(max_threads);
+    let render_config = if gpu_available { render_config.with_gpu_available() } else { render_config };
     let workers = Renderer::spawn_workers(render_config.max_threads(), &sender);
+    let gpu_link = gpu_available.then(|| Arc::new(GpuLink::new(workers.len(), sender.clone())));
     let config = Arc::new(Mutex::new(render_config));
 
     let state_clone = Arc::clone(&frame_state);
     let config_clone = Arc::clone(&config);
 
+    let link_clone = gpu_link.clone();
     let join_handle = spawn_thread("Renderer", move || {
-      Renderer::new(config_clone, state_clone, workers, receiver).run();
+      Renderer::new(config_clone, state_clone, workers, link_clone, receiver).run();
     })
     .expect("failed to spawn Renderer thread");
 
-    Self { frame_state, config, sender, join_handle }
+    Self { frame_state, config, sender, gpu_link, join_handle }
+  }
+
+  #[cfg_attr(not(any(test, target_arch = "wasm32")), expect(dead_code, reason = "only the browser (wasm) consumes GPU jobs"))]
+  /// The channel the browser uses to run GPU jobs; present only when the host reported a GPU.
+  pub fn gpu_link(&self) -> Option<Arc<GpuLink>> {
+    self.gpu_link.clone()
   }
 
   pub fn config(&self) -> RenderConfig {
@@ -82,6 +94,10 @@ impl RenderHandle {
     self.update_config(|config| config.palette = palette);
   }
 
+  pub fn set_gpu_enabled(&self, enabled: bool) {
+    self.update_config(|config| config.gpu_enabled = enabled);
+  }
+
   pub fn set_thread_count(&self, thread_count: usize) {
     self.update_config(|config| config.set_thread_count(thread_count));
   }
@@ -119,7 +135,7 @@ mod tests {
       RenderStrategy::MarianiSilver,
       RenderStrategy::Scanline,
     ] {
-      let handle = RenderHandle::new(4);
+      let handle = RenderHandle::new(4, false);
       handle.set_thread_count(1);
       handle.set_render_settings(64, strategy, PassMask::DEFAULT);
       let target_size = Size::new(6, 4);

@@ -59,6 +59,7 @@ class FractalClient {
       case Message.RENDER_SETTINGS:
       case Message.COLOR_SETTINGS:
       case Message.THREAD_SETTINGS:
+      case Message.GPU_SETTINGS:
       case Message.RESET_VIEW: {
         this.sendClientMessage_(message);
         break;

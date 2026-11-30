@@ -42,5 +42,6 @@ pub fn handle_client_message(renderer: &RenderHandle, client_size: &ClientSize, 
     }
     ClientMessage::ColorSettings { palette } => renderer.set_color_settings(palette.into()),
     ClientMessage::ThreadSettings { thread_count } => renderer.set_thread_count(thread_count),
+    ClientMessage::GpuSettings { enabled } => renderer.set_gpu_enabled(enabled),
   }
 }

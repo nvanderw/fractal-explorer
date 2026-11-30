@@ -59,6 +59,12 @@ four non-negotiable engineering laws:
   in `server/` (`api.rs`, `assets.rs`, `frame_encoder.rs`) and `main.rs`, converting DTOs via `From`. Domain (`fractals`,
   `render`) and foundational (`cartesian_space`, `palette`, `safe_image`, `thread_worker`) modules **never** depend upward or
   import `server`, `axum`, or `serde`.
+- **GPU worker (WebGPU, wasm only):** the GPU is worker slot `workers.len()` in `Renderer`; Rust owns splits, stealing, and
+  cancel (`render/gpu.rs`, `GpuLink`), while `gpu.runner.ts` only dispatches row bands of `perturbation.wgsl`. The GPU path is
+  f32 deltas against an f64 reference orbit, so it is visually close, never 0-ULP: tests assert tolerance, not equality.
+- **Unbounded zoom:** `CartesianSpace` holds a `BigFixed` center and a `FloatExp` scale, so depth has no cap (no zoom-in floor,
+  no `f64` precision guard). Views under `1e-12` per pixel (`is_deep`) iterate deltas against one `BigFixed` reference orbit
+  (`deep_escape_time`, CPU) and the GPU does the same down to `1e-30`. Deep kernels have no cycle or interior skipping.
 - **Static site (wasm threads):** `src/lib.rs` (wasm32-only `cdylib`) re-declares the shared domain and `server/` wire modules;
   only `wasm_api.rs` (wasm-bindgen exports) and `wasm_threads.rs` (JS thread hook) are wasm-specific. Rust owns scheduling and
   work stealing; JS only starts workers (`thread.worker.ts`). `thread_worker::spawn_thread` is the sole thread seam.
@@ -85,11 +91,11 @@ four non-negotiable engineering laws:
   TS. Because the server binds strictly to `127.0.0.1` and talks exclusively to its embedded frontend (`serde_json` guarantees
   finite wire numbers):
   - Normalize, clamp, and deduplicate user events **once** at the UI source (`Viewport`, `mouse.controller.ts`,
-    `keyboard.controller.ts`, `ui.utils.ts`); on the server, deduplicate only reachable cross-reconnect or precision-floor
-    no-ops (`SetSize`, `Pan`, `Zoom`, `ResetView`).
+    `keyboard.controller.ts`, `ui.utils.ts`); on the server, deduplicate only reachable cross-reconnect no-ops (`SetSize`, zero
+    `Pan`, `ResetView`).
   - Guard **only** reachable OS, browser, hardware, or `f64`-precision states (`0`-pixel minimized windows in `Viewport`,
-    `thread_count` vs. `max_threads`, empty-`Palette` white fallback, fast wheel `deltaY`, and deep zoom-in `f64` mantissa
-    precision exhaustion)—never speculative `.is_finite()` checks, `f64::MAX` zoom-out overflow, or anti-DoS upper caps.
+    `thread_count` vs. `max_threads`, empty-`Palette` white fallback, and fast wheel `deltaY`)—never speculative `.is_finite()`
+    checks, `f64::MAX` zoom-out overflow, or anti-DoS upper caps.
 - **Always-on deterministic verification & unweakened gates:** Keep `100%` of unit, property, differential, and deep-zoom
   oracle tests deterministic and always-on in `make check` (`< 2.0 s` debug `cargo test`, zero `#[ignore]`). Never relax
   linter/compiler configs, add broad suppressions, or pad `.cspell.json` with abbreviations.

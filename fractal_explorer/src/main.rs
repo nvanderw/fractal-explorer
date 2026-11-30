@@ -3,7 +3,9 @@
 //! This application renders fractals using a custom thread pool and streams the frames to a web client via `WebSockets`. It
 //! supports interactive panning and zooming.
 
+mod bigfixed;
 mod cartesian_space;
+mod float_exp;
 mod fractals;
 mod palette;
 mod render;
@@ -56,7 +58,7 @@ impl AppState {
 #[tokio::main]
 async fn main() {
   let max_threads = thread::available_parallelism().map_or(DEFAULT_MAX_THREADS, |n| n.get().min(MAX_THREADS_CAP));
-  let app_state = Arc::new(AppState { renderer: RenderHandle::new(max_threads), active_client_id: AtomicU64::new(0) });
+  let app_state = Arc::new(AppState { renderer: RenderHandle::new(max_threads, false), active_client_id: AtomicU64::new(0) });
 
   let app = Router::new().route("/ws/stream_fractal", get(ws_handler)).fallback(static_handler).with_state(app_state);
 
@@ -163,7 +165,7 @@ mod tests {
 
   #[test]
   fn test_client_message_updates_client_size_and_session_handoff_preserves_new_client() {
-    let app_state = AppState { renderer: RenderHandle::new(2), active_client_id: AtomicU64::new(2) };
+    let app_state = AppState { renderer: RenderHandle::new(2, false), active_client_id: AtomicU64::new(2) };
     let client_size = ClientSize::default();
     assert_eq!(client_size.load(), None);
 

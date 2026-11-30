@@ -2,7 +2,8 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use super::super::config::RenderConfig;
 use super::super::pass::RenderPass;
-use crate::cartesian_space::{CartesianSpace, Point, Rect, Size};
+use super::super::view::PixelView;
+use crate::cartesian_space::{Point, Rect, Size};
 use crate::palette::{Palette, Rgb};
 use crate::safe_image::SafeImageView;
 
@@ -42,7 +43,7 @@ impl TaskControl {
     }
   }
 
-  fn check_interrupt(&self) -> Result<(), Interrupt> {
+  pub fn check_interrupt(&self) -> Result<(), Interrupt> {
     let flag = self.interrupt_flag.load(Ordering::Relaxed);
     if flag == INTERRUPT_NONE {
       return Ok(());
@@ -54,7 +55,7 @@ impl TaskControl {
     self.samples_remaining.load(Ordering::Relaxed)
   }
 
-  fn subtract_samples(&self, count: u64) {
+  pub fn subtract_samples(&self, count: u64) {
     let _ = self.samples_remaining.fetch_sub(count, Ordering::Relaxed);
   }
 
@@ -74,7 +75,7 @@ impl TaskControl {
     self.interrupt_flag.store(INTERRUPT_CANCEL, Ordering::Relaxed);
   }
 
-  fn set_current_pixel(&self, pixel: Point<u32>) {
+  pub fn set_current_pixel(&self, pixel: Point<u32>) {
     let packed = (u64::from(pixel.x) << 32) | u64::from(pixel.y);
     self.current_pixel.store(packed, Ordering::Relaxed);
   }
@@ -89,7 +90,7 @@ impl TaskControl {
 #[derive(Clone, Copy, Debug)]
 pub struct TaskContext<'a> {
   pub config: &'a RenderConfig,
-  pub cartesian_space: CartesianSpace,
+  pub view: &'a PixelView,
   pub control: &'a TaskControl,
 }
 
@@ -103,7 +104,7 @@ pub struct RowContext {
 #[derive(Clone, Copy, Debug)]
 pub struct PassSampler<'a> {
   config: &'a RenderConfig,
-  cartesian_space: CartesianSpace,
+  view: &'a PixelView,
   control: &'a TaskControl,
   image: &'a SafeImageView,
   bounds: Rect<u32>,
@@ -121,7 +122,7 @@ impl<'a> PassSampler<'a> {
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
       config: ctx.config,
-      cartesian_space: ctx.cartesian_space,
+      view: ctx.view,
       control: ctx.control,
       image,
       bounds: image.bounds(),
@@ -136,7 +137,7 @@ impl<'a> PassSampler<'a> {
 
   pub fn prepare_row(&self, view_y: u32) -> RowContext {
     let render_y = f64::from(self.bounds.origin.y + view_y) + self.half_step;
-    let cy = self.cartesian_space.transform_y(render_y);
+    let cy = self.view.axis_y(render_y);
     let indicator_y = self.bounds.origin.y + view_y + (self.bounds.size.height - view_y).min(self.pass.step) / 2;
     RowContext { render_y, cy, indicator_y }
   }
@@ -192,8 +193,7 @@ impl<'a> PassSampler<'a> {
   }
 
   fn sample_single(&self, render_x: f64, cy: f64) -> (Rgb, bool) {
-    let point = Point::new(self.cartesian_space.transform_x(render_x), cy);
-    let iterations = self.config.fractal.escape_time(point, self.config.max_iterations);
+    let iterations = self.view.escape_time(&self.config.fractal, self.view.axis_x(render_x), cy, self.config.max_iterations);
     let color = self.config.palette.get_color(iterations, self.config.max_iterations);
     (color, iterations < self.config.max_iterations)
   }
@@ -206,12 +206,12 @@ impl<'a> PassSampler<'a> {
     let mut any_escaped = false;
 
     for sub_y in 0..factor {
-      let cy = self.cartesian_space.transform_y(f64::from(sub_y).mul_add(self.sub_step, start_y));
+      let cy = self.view.axis_y(f64::from(sub_y).mul_add(self.sub_step, start_y));
       for sub_x in 0..factor {
         self.control.check_interrupt()?;
 
-        let cx = self.cartesian_space.transform_x(f64::from(sub_x).mul_add(self.sub_step, start_x));
-        let iterations = self.config.fractal.escape_time(Point::new(cx, cy), self.config.max_iterations);
+        let cx = self.view.axis_x(f64::from(sub_x).mul_add(self.sub_step, start_x));
+        let iterations = self.view.escape_time(&self.config.fractal, cx, cy, self.config.max_iterations);
         any_escaped |= iterations < self.config.max_iterations;
         let color = self.config.palette.get_color(iterations, self.config.max_iterations);
         (r_sum, g_sum, b_sum) = (r_sum + u32::from(color.r), g_sum + u32::from(color.g), b_sum + u32::from(color.b));

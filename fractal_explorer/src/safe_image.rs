@@ -46,7 +46,6 @@ impl SafeImage {
   }
 
   /// Address of the first pixel; the browser reads pixels in place from shared wasm memory.
-  #[cfg(target_arch = "wasm32")]
   pub const fn as_ptr(&self) -> *const u32 {
     UnsafeCell::raw_get(self.buffer.as_ptr()).cast_const()
   }
@@ -71,6 +70,11 @@ pub struct SafeImageView {
 impl SafeImageView {
   pub const fn bounds(&self) -> Rect<u32> {
     self.bounds
+  }
+
+  /// The whole image this view is a window into.
+  pub const fn image(&self) -> &Arc<SafeImage> {
+    &self.image
   }
 
   pub fn set_pixel(&self, point: Point<u32>, color: Rgb) {

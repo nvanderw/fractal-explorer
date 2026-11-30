@@ -53,6 +53,11 @@ export interface ThreadSettings {
   readonly threadCount: number;
 }
 
+export interface GpuSettings {
+  readonly type: typeof Message.GPU_SETTINGS;
+  readonly enabled: boolean;
+}
+
 export interface ResetView {
   readonly type: typeof Message.RESET_VIEW;
 }
@@ -79,6 +84,7 @@ export type ClientMessage =
   | RenderSettings
   | ColorSettings
   | ThreadSettings
+  | GpuSettings
   | ResetView;
 
 export interface Init {
@@ -95,6 +101,11 @@ export interface ThreadConfig {
   readonly threadCount: number;
 }
 
+export interface GpuConfig {
+  readonly available: boolean;
+  readonly enabled: boolean;
+}
+
 export interface ServerInit {
   readonly type: typeof Message.SERVER_INIT;
   readonly threads: ThreadConfig;
@@ -103,6 +114,7 @@ export interface ServerInit {
   readonly strategy: Strategy.RenderStrategyType;
   readonly passMask: number;
   readonly palette: readonly ColorStep[];
+  readonly gpu: GpuConfig;
 }
 
 export type ServerMessage = ServerInit;
@@ -116,6 +128,12 @@ export interface WasmBackend {
   telemetryPtr(): number;
   telemetryLen(): number;
   pixelsPtr(): number;
+  gpuTakeJob(): boolean;
+  gpuParamsPtr(): number;
+  gpuParamsLen(): number;
+  gpuInterrupt(): number;
+  gpuReport(passIndex: number, row: number, rows: number): void;
+  gpuFinish(outcome: number, passIndex: number, row: number): void;
 }
 
 export interface WasmInitOptions {
@@ -132,7 +150,7 @@ export interface WasmExports {
 export interface WasmModule {
   readonly default: (options?: WasmInitOptions) => Promise<WasmExports>;
   /* oxlint-disable-next-line project/identifier-case */
-  readonly Backend: new (maxThreads: number) => WasmBackend;
+  readonly Backend: new (maxThreads: number, gpuAvailable: boolean) => WasmBackend;
   readonly workerEntry: (job: number) => void;
 }
 
@@ -153,4 +171,66 @@ export interface ThreadStart {
   readonly module: WebAssembly.Module;
   readonly memory: WebAssembly.Memory;
   readonly job: number;
+}
+
+/** The slice of the WebGPU API the renderer uses; declared here because the project takes no type dependencies. */
+export interface GpuBuffer {
+  mapAsync(mode: number): Promise<void>;
+  getMappedRange(): ArrayBuffer;
+  unmap(): void;
+  destroy(): void;
+}
+
+export type GpuComputePipeline = object;
+
+export interface GpuLayoutEntry {
+  readonly binding: number;
+  readonly visibility: number;
+  readonly buffer: { readonly type: "uniform" | "storage" | "read-only-storage"; readonly hasDynamicOffset?: boolean };
+}
+
+export interface GpuComputePass {
+  setPipeline(pipeline: GpuComputePipeline): void;
+  setBindGroup(index: number, group: object, dynamicOffsets?: readonly number[]): void;
+  dispatchWorkgroups(x: number, y: number): void;
+  end(): void;
+}
+
+export interface GpuCommandEncoder {
+  beginComputePass(): GpuComputePass;
+  clearBuffer(buffer: GpuBuffer): void;
+  copyBufferToBuffer(source: GpuBuffer, sourceOffset: number, target: GpuBuffer, targetOffset: number, size: number): void;
+  finish(): object;
+}
+
+export interface GpuBindEntry {
+  readonly binding: number;
+  readonly resource: { readonly buffer: GpuBuffer; readonly size?: number };
+}
+
+export interface GpuDevice {
+  readonly queue: {
+    writeBuffer(buffer: GpuBuffer, offset: number, data: BufferSource): void;
+    submit(commands: readonly object[]): void;
+    onSubmittedWorkDone(): Promise<void>;
+  };
+  readonly lost: Promise<unknown>;
+  createShaderModule(descriptor: { readonly code: string }): object;
+  createBindGroupLayout(descriptor: { readonly entries: readonly GpuLayoutEntry[] }): object;
+  createPipelineLayout(descriptor: { readonly bindGroupLayouts: readonly object[] }): object;
+  createComputePipeline(descriptor: {
+    readonly layout: object;
+    readonly compute: { readonly module: object; readonly entryPoint: string };
+  }): GpuComputePipeline;
+  createBuffer(descriptor: { readonly size: number; readonly usage: number }): GpuBuffer;
+  createBindGroup(descriptor: { readonly layout: object; readonly entries: readonly GpuBindEntry[] }): object;
+  createCommandEncoder(): GpuCommandEncoder;
+}
+
+export interface GpuAdapter {
+  requestDevice(): Promise<GpuDevice>;
+}
+
+export interface GpuNavigator {
+  readonly gpu?: { requestAdapter(): Promise<GpuAdapter | null> };
 }

@@ -2,7 +2,13 @@ import { type ServerInit, type WorkerMessage } from "../api.ts";
 import { assert } from "../assert.ts";
 import * as Message from "../message.types.ts";
 import * as Strategy from "../strategy.types.ts";
-import { createCheckboxMaskSetting, createLogSliderSetting, createSelectSetting, createSliderSetting } from "./ui.utils.ts";
+import {
+  createCheckboxMaskSetting,
+  createCheckboxSettingRow,
+  createLogSliderSetting,
+  createSelectSetting,
+  createSliderSetting,
+} from "./ui.utils.ts";
 
 const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
@@ -32,6 +38,13 @@ const PASS_OPTIONS: readonly (readonly [number, string])[] = [
   [10, "1024x"],
   [11, "4096x"],
 ];
+
+function createGpuSetting(worker: Worker, enabled: boolean): HTMLDivElement {
+  return createCheckboxSettingRow("Use GPU:", enabled, nextEnabled => {
+    const message: WorkerMessage = { type: Message.GPU_SETTINGS, enabled: nextEnabled };
+    worker.postMessage(message);
+  });
+}
 
 export function mountRenderSettings(worker: Worker, init: ServerInit): void {
   const renderSettings = document.querySelector<HTMLFieldSetElement>("#render-settings");
@@ -83,4 +96,7 @@ export function mountRenderSettings(worker: Worker, init: ServerInit): void {
   );
 
   renderSettings.append(strategySetting, maxIterationsSetting, samplingSetting, threadsSetting);
+  if (init.gpu.available) {
+    renderSettings.append(createGpuSetting(worker, init.gpu.enabled));
+  }
 }

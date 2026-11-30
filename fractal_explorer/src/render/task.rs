@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use flood_fill::{FloodFillOrder, FloodFillWork};
 use mariani_silver::MarianiSilverWork;
-pub use sampler::TaskControl;
+pub use sampler::{Interrupt, TaskControl};
 use sampler::{StepOutcome, TaskContext};
 use scanline::ScanlineWork;
 
 use super::config::{RenderConfig, RenderStrategy};
 use super::pass::PassMask;
-use crate::cartesian_space::{CartesianSpace, Point};
+use super::view::PixelView;
+use crate::cartesian_space::Point;
 use crate::safe_image::SafeImageView;
 use crate::thread_worker::Task;
 
@@ -48,6 +49,21 @@ impl RenderWork {
     }
   }
 
+  /// The first pass and row a row-banded executor (the GPU) must redo to cover everything this work has left.
+  pub const fn restart_point(&self) -> (usize, u32) {
+    match self {
+      Self::FloodFill { work } => (work.pass_index(), 0),
+      Self::MarianiSilver { work } => (work.pass_index(), 0),
+      Self::Scanline { work } => (work.pass_index(), work.start_row()),
+    }
+  }
+
+  /// Samples a row-banded executor (the GPU) has left when it restarts this work at [`Self::restart_point`].
+  pub fn banded_remaining_samples(&self, passes: PassMask) -> u64 {
+    let (pass_index, row) = self.restart_point();
+    ScanlineWork::new(self.image().clone(), Point::new(0, row), pass_index).count_remaining_samples(passes)
+  }
+
   pub fn count_remaining_samples(&self, passes: PassMask) -> u64 {
     match self {
       Self::FloodFill { work } => work.count_remaining_samples(passes),
@@ -61,7 +77,7 @@ impl RenderWork {
 pub struct RenderTask {
   pub config: RenderConfig,
   pub work: RenderWork,
-  pub cartesian_space: CartesianSpace,
+  pub view: PixelView,
   pub control: Arc<TaskControl>,
 }
 
@@ -79,6 +95,13 @@ pub enum RenderResult {
 }
 
 impl RenderResult {
+  /// The split a row-banded executor (the GPU) reports when it stops before `row` of `pass_index`.
+  pub fn scanline_split(image: SafeImageView, row: u32, pass_index: usize, passes: PassMask) -> Self {
+    let (left, right) = ScanlineWork::new(image, Point::new(0, row), pass_index).split(passes);
+    let wrap = |work| RenderWork::Scanline { work };
+    Self::Split { split: Box::new(SplitWork { left_work: wrap(left), right_work: right.map(wrap) }) }
+  }
+
   fn from_outcome<W>(outcome: StepOutcome<W>, wrap: impl Fn(W) -> RenderWork) -> Self {
     match outcome {
       StepOutcome::Complete => Self::Complete,
@@ -94,7 +117,7 @@ impl Task for RenderTask {
   type Output = RenderResult;
 
   fn run(self) -> Self::Output {
-    let ctx = TaskContext { config: &self.config, cartesian_space: self.cartesian_space, control: &self.control };
+    let ctx = TaskContext { config: &self.config, view: &self.view, control: &self.control };
     match self.work {
       RenderWork::FloodFill { work } => RenderResult::from_outcome(work.run(ctx), |w| RenderWork::FloodFill { work: w }),
       RenderWork::MarianiSilver { work } => {
@@ -110,7 +133,7 @@ mod tests {
   use std::collections::VecDeque;
 
   use super::*;
-  use crate::cartesian_space::{Rect, Size};
+  use crate::cartesian_space::{CartesianSpace, Rect, Size};
   use crate::fractals::{Fractal, Julia};
   use crate::palette::{ColorStep, Palette, Rgb};
   use crate::safe_image::SafeImage;
@@ -122,19 +145,19 @@ mod tests {
     strategy: RenderStrategy,
   ) -> Vec<u32> {
     let image = Arc::new(SafeImage::new(size));
-    let cartesian_space = CartesianSpace::new(size, bounds);
+    let view = PixelView::shallow(&CartesianSpace::new(size, bounds));
     let work = RenderWork::new(image.as_view(), strategy, config.passes);
     let control = Arc::new(TaskControl::new(work.count_remaining_samples(config.passes), size.area() > 1));
     let mut cfg = config.clone();
     cfg.strategy = strategy;
 
-    let result = RenderTask { config: cfg, work, cartesian_space, control: Arc::clone(&control) }.run();
+    let result = RenderTask { config: cfg, work, view, control: Arc::clone(&control) }.run();
     assert!(matches!(result, RenderResult::Complete));
     assert_eq!(control.samples_remaining(), 0);
     image.pixels().collect()
   }
 
-  fn run_with_forced_splits(config: &RenderConfig, cartesian_space: CartesianSpace, initial_work: RenderWork) {
+  fn run_with_forced_splits(config: &RenderConfig, view: &PixelView, initial_work: RenderWork) {
     let mut queue = VecDeque::from([(initial_work, 0_u8)]);
 
     while let Some((work, split_depth)) = queue.pop_front() {
@@ -144,7 +167,7 @@ mod tests {
         control.request_split();
       }
 
-      let task = RenderTask { config: config.clone(), work, cartesian_space, control: Arc::clone(&control) };
+      let task = RenderTask { config: config.clone(), work, view: view.clone(), control: Arc::clone(&control) };
       match task.run() {
         RenderResult::Complete => assert_eq!(control.samples_remaining(), 0),
         RenderResult::Split { split } => {
@@ -193,23 +216,23 @@ mod tests {
     let size = Size::new(20, 14);
     let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
     let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
-    let cartesian_space = CartesianSpace::new(size, bounds);
+    let view = PixelView::shallow(&CartesianSpace::new(size, bounds));
 
     for order in [FloodFillOrder::BreadthFirst, FloodFillOrder::DepthFirst] {
       let coarse_image = Arc::new(SafeImage::new(size));
       run_with_forced_splits(
         &config,
-        cartesian_space,
+        &view,
         RenderWork::FloodFill { work: FloodFillWork::new(coarse_image.as_view(), order, 1) },
       );
       assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
       let final_image = Arc::new(SafeImage::new(size));
       let seed_control = TaskControl::new(u64::MAX, true);
-      let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
+      let seed_ctx = TaskContext { config: &config, view: &view, control: &seed_control };
       let final_work =
         FloodFillWork::new_seeded_for_test(final_image.as_view(), order, config.passes.last_pass(), seed_ctx, 45);
-      run_with_forced_splits(&config, cartesian_space, RenderWork::FloodFill { work: final_work });
+      run_with_forced_splits(&config, &view, RenderWork::FloodFill { work: final_work });
       assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
     }
   }
@@ -221,21 +244,21 @@ mod tests {
     let size = Size::new(20, 14);
     let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
     let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
-    let cartesian_space = CartesianSpace::new(size, bounds);
+    let view = PixelView::shallow(&CartesianSpace::new(size, bounds));
 
     let coarse_image = Arc::new(SafeImage::new(size));
     run_with_forced_splits(
       &config,
-      cartesian_space,
+      &view,
       RenderWork::MarianiSilver { work: MarianiSilverWork::new(coarse_image.as_view(), 1) },
     );
     assert_eq!(coarse_image.pixels().collect::<Vec<_>>(), expected);
 
     let final_image = Arc::new(SafeImage::new(size));
     let seed_control = TaskControl::new(u64::MAX, true);
-    let seed_ctx = TaskContext { config: &config, cartesian_space, control: &seed_control };
+    let seed_ctx = TaskContext { config: &config, view: &view, control: &seed_control };
     let final_work = MarianiSilverWork::new_seeded_for_test(final_image.as_view(), config.passes.last_pass(), seed_ctx, 3);
-    run_with_forced_splits(&config, cartesian_space, RenderWork::MarianiSilver { work: final_work });
+    run_with_forced_splits(&config, &view, RenderWork::MarianiSilver { work: final_work });
     assert_eq!(final_image.pixels().collect::<Vec<_>>(), expected);
   }
 
@@ -248,7 +271,7 @@ mod tests {
       (Size::new(12, 10), PassMask::new(1 << 5)),
       (Size::new(12, 10), PassMask::new((1 << 2) | (1 << 6))),
     ] {
-      let cartesian_space = CartesianSpace::new(size, bounds);
+      let view = PixelView::shallow(&CartesianSpace::new(size, bounds));
       let mut config = RenderConfig::new(4);
       config.max_iterations = 32;
       config.passes = passes;
@@ -261,7 +284,7 @@ mod tests {
         RenderStrategy::Scanline,
       ] {
         let image = Arc::new(SafeImage::new(size));
-        run_with_forced_splits(&config, cartesian_space, RenderWork::new(image.as_view(), strategy, passes));
+        run_with_forced_splits(&config, &view, RenderWork::new(image.as_view(), strategy, passes));
         assert_eq!(image.pixels().collect::<Vec<_>>(), expected);
       }
     }

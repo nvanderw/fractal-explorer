@@ -88,6 +88,11 @@ impl Palette {
     &self.steps
   }
 
+  /// Colors in `ImageData` byte order, indexed by `iteration % len`.
+  pub fn packed_colors(&self) -> Vec<u32> {
+    self.colors.iter().map(|color| color.to_u32()).collect()
+  }
+
   pub fn get_color(&self, i: u32, max_iterations: u32) -> Rgb {
     if i == max_iterations { Self::INTERIOR_COLOR } else { self.colors[(i as usize) % self.colors.len()] }
   }

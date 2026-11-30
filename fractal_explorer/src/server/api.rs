@@ -115,6 +115,8 @@ pub enum ClientMessage {
   ThreadSettings { thread_count: usize },
   #[serde(rename = "7")]
   ResetView,
+  #[serde(rename = "11")]
+  GpuSettings { enabled: bool },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -122,6 +124,12 @@ pub enum ClientMessage {
 pub struct ThreadConfig {
   pub max_threads: usize,
   pub thread_count: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct GpuConfig {
+  pub available: bool,
+  pub enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -135,6 +143,7 @@ pub enum ServerMessage {
     strategy: RenderStrategyDescriptor,
     pass_mask: u16,
     palette: Vec<ColorStep>,
+    gpu: GpuConfig,
   },
 }
 
@@ -147,6 +156,7 @@ impl From<RenderConfig> for ServerMessage {
       strategy: config.strategy.into(),
       pass_mask: config.passes.bits(),
       palette: config.palette.steps().iter().copied().map(Into::into).collect(),
+      gpu: GpuConfig { available: config.gpu_available(), enabled: config.gpu_enabled },
     }
   }
 }
@@ -194,6 +204,9 @@ mod tests {
 
     let reset: ClientMessage = serde_json::from_str(r#"{"type":"7"}"#).expect("valid reset view json");
     assert_eq!(reset, ClientMessage::ResetView);
+
+    let gpu: ClientMessage = serde_json::from_str(r#"{"type":"11","enabled":false}"#).expect("valid gpu settings json");
+    assert_eq!(gpu, ClientMessage::GpuSettings { enabled: false });
   }
 
   #[test]
@@ -221,7 +234,7 @@ mod tests {
     let serialized = serde_json::to_string(&init).expect("valid server init json");
     assert_eq!(
       serialized,
-      r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
+      r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}],"gpu":{"available":false,"enabled":true}}"#
     );
   }
 }

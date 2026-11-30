@@ -12,8 +12,14 @@ A multithreaded Mandelbrot and Julia set explorer with a Rust + Axum rendering s
   `1024x`, and `4096x`.
 - **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (plain `u32` pixels, no atomics) into disjoint
   rectangular views and dynamically splits the active worker with the most remaining samples.
+- **GPU-assisted rendering:** In the static build, WebGPU is one more work-stealing worker. An `f64` reference orbit is
+  computed in Rust and the GPU iterates `f32` perturbation deltas against it, so deep zooms stay accurate. Toggle it under
+  Settings, Render, "Use GPU".
 - **Runs as a static site too:** The same Rust renderer compiles to shared-memory `WebAssembly`. The browser only starts the
   worker threads; scheduling and work stealing stay in Rust.
+- **Unbounded zoom depth:** The viewport center is arbitrary-precision and the pixel size an extended-range float, so there is
+  no zoom limit. Views finer than `f64` resolves render by perturbation against an exact reference orbit; the reference orbit
+  costs about 20 ms at `1e-30`, 180 ms at `1e-450`, and seconds past `1e-1000` per restart.
 - **Fast interior detection & skipping:** Combines analytical Mandelbrot cardioid/period-2 bulb checks and Brent's cycle
   detection with selectable render strategies (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
   `Mariani-Silver (Quadtree)`, and `Scanline`).
