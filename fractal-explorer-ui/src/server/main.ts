@@ -7,7 +7,7 @@ import { AppStateStore, createInitialAppState } from "../core_protocol/app_state
 import { assert } from "../core_protocol/assert.ts";
 import { WORKER_INIT, type WorkerMessage } from "../core_worker/worker_api.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
-import { parseWorkerRenderActivity, readServerMessage } from "../core_worker/worker_transport.ts";
+import { dispatchRenderProgress, readServerMessage } from "../core_worker/worker_transport.ts";
 import {
   ServerConnectionController,
   createReconnectMessage,
@@ -60,12 +60,7 @@ const connectionController = new ServerConnectionController({
 });
 
 worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-  const activityMessage = parseWorkerRenderActivity(event.data);
-  if (activityMessage) {
-    wakeLock.setActive(activityMessage.active);
-    pads?.setRendering(activityMessage.active);
-    return;
-  }
+  if (dispatchRenderProgress(event.data, wakeLock, pads)) return;
   const statusMessage = parseConnectionStatus(event.data);
   if (statusMessage) {
     connectionController.applyStatus(statusMessage.status);

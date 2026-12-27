@@ -139,9 +139,11 @@ launch:
 ### Optional live sound
 
 In **Settings → General**, turn on **Ambient pads** and adjust **Volume**. Zoom in and out to blend
-the upper voices over a sustained fifth. Movement and rendering keep the pads sounding. When the
-image settles, the voices fade and the stereo Church reverb rings out. Switching tabs suspends the
-synth. Sound starts off on each page load.
+the upper voices over a sustained fifth. Movement and rendering keep the pads sounding. A soft FM
+bell marks a completed sampling pass at full resolution or finer, or the final pass of a coarse
+render. Five pitches share the room, with at most one strike per second. When the image settles, the
+voices fade and the stereo Church reverb rings out. Switching tabs suspends the synth. Sound starts
+off on each page load.
 
 Both UI builds look for Bandtable `web-v0.1.0` in the sibling `../bandtable/web/dist` directory.
 Alternatively, set `BANDTABLE_DIST` to the release's `dist` directory before building. Vite checks

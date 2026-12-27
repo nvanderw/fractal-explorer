@@ -66,6 +66,7 @@ void describe("WasmFrameSlot", () => {
 
     const metadata = slot.consumeInto(fakePresenter);
     assert.deepEqual(metadata, {
+      renderId: 3,
       acknowledgedSeq: 4,
       completedPasses: 0b11111,
       enabledPasses: 0b111111,

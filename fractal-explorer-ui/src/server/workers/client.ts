@@ -14,7 +14,11 @@ import {
   WORKER_OVERLAY_RESIZE,
   WORKER_RENDER_ACTIVITY,
 } from "../../core_worker/worker_api.ts";
-import { parseServerMessage, readWorkerMessage } from "../../core_worker/worker_transport.ts";
+import {
+  PassTracker,
+  parseServerMessage,
+  readWorkerMessage,
+} from "../../core_worker/worker_transport.ts";
 import {
   CONNECTION_DISCONNECTED,
   CONNECTION_RECONNECTING,
@@ -64,7 +68,12 @@ export interface FractalClientDeps {
   readonly buildSocketUrl: () => string;
 }
 
+declare const hasBandtableAssets: boolean;
+
 export class FractalClientSession {
+  readonly #passes =
+    typeof hasBandtableAssets !== "undefined" && hasBandtableAssets ? new PassTracker() : undefined;
+
   readonly #deps: FractalClientDeps;
 
   readonly #renderFrame = (now: number): void => {
@@ -234,6 +243,8 @@ export class FractalClientSession {
     const frame = decodeFrame(event.data);
     this.#pendingAckSocket = socket;
     this.#presenter.applyFrame(frame);
+    const checkpoint = this.#passes?.take(frame, this.#lastSubmittedSeq);
+    if (checkpoint) this.#deps.postMessage(checkpoint);
     this.#setRenderActive(!isFrameSettled(frame, this.#lastSubmittedSeq));
     this.#ensureRaf();
   }
@@ -242,6 +253,7 @@ export class FractalClientSession {
     this.#superseded = false;
     this.#retryAttempt = 0;
     this.#lastSubmittedSeq = 0;
+    this.#passes?.reset();
     this.#clearRetryTimer();
     this.#deps.postMessage(message);
     // On reconnect, immediately replay cached viewport dimensions with seq 0 (aligning with

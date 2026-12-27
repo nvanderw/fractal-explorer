@@ -17,6 +17,8 @@ import {
   type WorkerMessage,
 } from "./worker_api.ts";
 import {
+  PassTracker,
+  parseCompletedPass,
   parseServerMessage,
   parseWorkerRenderActivity,
   readServerMessage,
@@ -91,4 +93,38 @@ void describe("worker_transport boundary helpers", () => {
       assert.equal(parseWorkerRenderActivity(malformed), undefined);
     }
   });
+});
+
+void it("reports only new full-resolution or final passes of the latest command", () => {
+  const tracker = new PassTracker();
+  const take = (bits: number, seq = 8, mask = 0b1010_0001) =>
+    tracker.take(
+      { renderId: 1, acknowledgedSeq: seq, completedPasses: bits, enabledPasses: mask },
+      8,
+    );
+  assert.equal(take(1), undefined);
+  assert.equal(take(161, 7), undefined);
+  assert.equal(parseCompletedPass(take(33)), 5);
+  assert.equal(take(33), undefined);
+  assert.equal(parseCompletedPass(take(161)), 7);
+  assert.equal(take(161), undefined);
+  assert.equal(
+    parseCompletedPass(
+      tracker.take({ renderId: 2, acknowledgedSeq: 9, completedPasses: 4, enabledPasses: 4 }, 9),
+    ),
+    2,
+  );
+  for (const pass of [-1, 12, 1.2, "5"])
+    assert.equal(parseCompletedPass({ type: 5, pass }), undefined);
+});
+
+void it("does not repeat bells on no-op acknowledgements or suppress new renders", () => {
+  const tracker = new PassTracker();
+  const frame = { renderId: 1, acknowledgedSeq: 1, completedPasses: 32, enabledPasses: 32 };
+  assert.equal(tracker.take(frame, 1)?.pass, 5);
+  const reset = { ...frame, acknowledgedSeq: 2 };
+  assert.equal(tracker.take(reset, 2), undefined);
+  assert.equal(tracker.take({ ...reset, renderId: 2 }, 2)?.pass, 5);
+  tracker.reset();
+  assert.equal(tracker.take({ ...reset, renderId: 2 }, 2)?.pass, 5);
 });

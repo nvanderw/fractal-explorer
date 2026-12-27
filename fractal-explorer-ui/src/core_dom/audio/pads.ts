@@ -1,7 +1,8 @@
 import { type AppStateStore } from "../../core_protocol/app_state.ts";
 import { CLIENT_TRANSFORM_VIEW, type ClientMessage } from "../../core_protocol/protocol_api.ts";
 import { toSafeUrl } from "../safe_url.ts";
-import { mixChord, startChord } from "./harmony.ts";
+import { type PadMessage } from "./bandtable_api.ts";
+import { CheckpointBells, mixChord, startChord } from "./harmony.ts";
 
 declare const hasBandtableAssets: boolean;
 export const HAS_PADS: boolean = typeof hasBandtableAssets !== "undefined" && hasBandtableAssets;
@@ -79,6 +80,10 @@ export class PadController {
     this.#session?.setRendering(active);
   }
 
+  public checkpoint(pass: number): void {
+    this.#session?.checkpoint(pass);
+  }
+
   public navigate(message: ClientMessage): void {
     if (this.#session && message.type === CLIENT_TRANSFORM_VIEW) {
       this.#session.move(message.anchored?.logScale ?? 0);
@@ -115,6 +120,7 @@ export class PadController {
 }
 
 class PadSession {
+  readonly #bells = new CheckpointBells();
   readonly #mix = new PadEnvelope();
   readonly #context = new AudioContext();
   readonly #output = this.#context.createGain();
@@ -172,7 +178,13 @@ class PadSession {
     this.#wake();
   }
 
+  public checkpoint(pass: number): void {
+    if (!this.#node || document.hidden || this.#volume === 0) return;
+    this.#bells.checkpoint(pass, this.#context.currentTime);
+  }
+
   public move(zoom: number): void {
+    this.#bells.cancelPending();
     this.#mix.move(zoom, this.#context.currentTime);
     this.#wake();
   }
@@ -210,18 +222,18 @@ class PadSession {
       this.#sleep();
       return;
     }
+
     // Fade the voices before the reverb so its tail rings out.
-    mixChord(
-      message => {
-        port.postMessage(message);
-      },
-      mix.color,
-      now,
-      mix.level,
-    );
+    const send = (message: PadMessage): void => {
+      port.postMessage(message);
+    };
+
+    mixChord(send, mix.color, now, mix.level);
+    this.#bells.update(send, now);
   }
 
   #sleep(): void {
+    this.#bells.cancelPending();
     this.#clearTimer();
     this.#setRunning(false);
   }

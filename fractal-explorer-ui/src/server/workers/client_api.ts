@@ -1,5 +1,9 @@
 import { type ServerMessage } from "../../core_protocol/protocol_api.ts";
-import { type WorkerMessage, type WorkerRenderActivity } from "../../core_worker/worker_api.ts";
+import {
+  type WorkerMessage,
+  type WorkerPassComplete,
+  type WorkerRenderActivity,
+} from "../../core_worker/worker_api.ts";
 
 export const SERVER_WORKER_RECONNECT = 10;
 export const SERVER_WORKER_VISIBILITY = 11;
@@ -37,4 +41,5 @@ export interface ServerConnectionStatus {
 export type ServerWorkerOutgoingMessage =
   | ServerMessage
   | ServerConnectionStatus
+  | WorkerPassComplete
   | WorkerRenderActivity;

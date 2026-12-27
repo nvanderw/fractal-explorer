@@ -76,7 +76,7 @@ function mountSoundSettings(store: AppStateStore, signal: AbortSignal): AppState
       const message =
         state.pads === "unavailable"
           ? "Sound couldn't start. Check browser audio permissions and try again."
-          : "Zoom to shift the harmony. The pads fade when rendering settles.";
+          : "Zoom to shift the harmony. Soft bells mark occasional rendering milestones.";
       if (note.textContent !== message) note.textContent = message;
     },
   };

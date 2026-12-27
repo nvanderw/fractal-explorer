@@ -2,6 +2,7 @@ import { type ServerInit } from "../../core_protocol/protocol_api.ts";
 import {
   type WorkerInit,
   type WorkerMessage,
+  type WorkerPassComplete,
   type WorkerRenderActivity,
 } from "../../core_worker/worker_api.ts";
 
@@ -79,6 +80,7 @@ export interface WebSpawnComputeWorkersMessage {
 export type PresenterOutgoingMessage =
   | WebHostReadyMessage
   | WebSpawnComputeWorkersMessage
+  | WorkerPassComplete
   | WorkerRenderActivity;
 
 export type PresenterIncomingMessage =

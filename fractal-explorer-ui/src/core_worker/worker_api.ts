@@ -7,6 +7,13 @@ export const WORKER_INDICATOR_SETTINGS = 2;
 export const WORKER_CLIENT_MESSAGE = 3;
 export const WORKER_RENDER_ACTIVITY = 4;
 
+export const WORKER_PASS_COMPLETE = 5;
+
+export interface WorkerPassComplete {
+  readonly type: typeof WORKER_PASS_COMPLETE;
+  readonly pass: number;
+}
+
 export interface WorkerInit {
   readonly type: typeof WORKER_INIT;
   readonly fractalCanvas: OffscreenCanvas;

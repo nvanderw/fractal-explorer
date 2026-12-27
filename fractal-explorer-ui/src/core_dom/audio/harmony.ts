@@ -88,11 +88,64 @@ const LAYERS = [
   { sound: SOFT, ratios: [4.5, 5], velocity: 0.24 },
 ];
 
+// Bandtable Bell's 3.5:1 FM pair. Keep these voices muted between strikes:
+// a second play command would clear the sustaining chord and the room.
+const BELL = { 2: 0, 104: 1, 105: 3.5, 106: 0.36 };
+// A4, E5, B4, F-sharp 5 and D5 in the drone's tuning.
+const BELLS = [
+  { sound: { ...BELL, 1: -0.22 }, ratios: [6], velocity: 0.48 },
+  { sound: { ...BELL, 1: 0.28 }, ratios: [9], velocity: 0.4 },
+  { sound: { ...BELL, 1: -0.12 }, ratios: [20 / 3], velocity: 0.46 },
+  { sound: { ...BELL, 1: -0.32 }, ratios: [10], velocity: 0.38 },
+  { sound: { ...BELL, 1: 0.16 }, ratios: [8], velocity: 0.44 },
+];
+
+export class CheckpointBells {
+  readonly #starts = new Map<number, number>();
+  #lastStrike = -Infinity;
+  #pending: number | undefined = undefined;
+  #next = 0;
+
+  public checkpoint(pass: number, now: number): void {
+    if (now - this.#lastStrike >= 1) this.#pending = pass;
+  }
+
+  public cancelPending(): void {
+    this.#pending = undefined;
+  }
+
+  public update(send: Send, now: number): void {
+    if (this.#pending !== undefined) {
+      this.#strike(this.#pending, now);
+      this.#pending = undefined;
+    }
+    for (const [patch, start] of this.#starts) {
+      const age = now - start;
+      const value = age < 3.5 ? 0.68 * Math.exp(-age * 1.8) : 0;
+      send({ type: "param", patch, param: GAIN, value });
+      if (value === 0) this.#starts.delete(patch);
+    }
+  }
+
+  #strike(pass: number, now: number): void {
+    // Vary the starting pitch with pass depth, skipping any bell still ringing.
+    for (let offset = 0; offset < BELLS.length; offset++) {
+      const index = (this.#next + (pass % (BELLS.length - 1)) + offset) % BELLS.length;
+      const patch = LAYERS.length + index;
+      if (this.#starts.has(patch)) continue;
+      this.#starts.set(patch, now);
+      this.#next = (index + 1) % BELLS.length;
+      this.#lastStrike = now;
+      return;
+    }
+  }
+}
+
 export function startChord(send: Send): void {
   for (const [param, value] of CHURCH.entries()) {
     send({ type: "reverb", param, value });
   }
-  const notes = LAYERS.flatMap(({ sound, ratios, velocity }, patch) => {
+  const notes = [...LAYERS, ...BELLS].flatMap(({ sound, ratios, velocity }, patch) => {
     send({ type: "param", patch, param: GAIN, value: 0 });
     for (const [id, value] of Object.entries(sound)) {
       send({ type: "param", patch, param: Number(id), value });

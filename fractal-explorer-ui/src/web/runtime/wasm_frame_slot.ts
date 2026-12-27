@@ -4,7 +4,7 @@ import {
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "../../core_worker/frame_api.ts";
-import { EMPTY_WORDS, type FrameSettlementState } from "../../core_worker/frame_decoder.ts";
+import { EMPTY_WORDS, type FrameProgress } from "../../core_worker/frame_decoder.ts";
 import { type FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
@@ -41,7 +41,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell = notifyDoorbell;
   }
 
-  public consumeInto(presenter: FramePresenter): FrameSettlementState | undefined {
+  public consumeInto(presenter: FramePresenter): FrameProgress | undefined {
     const control = this.#views.u32();
     const stateIndex = this.#controlWord + FRAME_SLOT_CONTROL_STATE_INDEX;
     if (
@@ -67,7 +67,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell();
   }
 
-  #blitActiveSlot(presenter: FramePresenter): FrameSettlementState {
+  #blitActiveSlot(presenter: FramePresenter): FrameProgress {
     const u32 = this.#views.u32();
     const headerWord = this.#headerWord;
     const frameSeq = readWord(u32, headerWord);
@@ -115,7 +115,7 @@ export class WasmFrameSlot {
       completed,
     });
 
-    return { acknowledgedSeq, completedPasses, enabledPasses };
+    return { renderId, acknowledgedSeq, completedPasses, enabledPasses };
   }
 }
 

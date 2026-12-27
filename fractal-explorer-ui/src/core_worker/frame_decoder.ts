@@ -78,7 +78,11 @@ export interface FrameSettlementState {
   readonly enabledPasses: number;
 }
 
-export interface DecodedFrame extends FrameTelemetry, FrameSettlementState {
+export interface FrameProgress extends FrameSettlementState {
+  readonly renderId: number;
+}
+
+export interface DecodedFrame extends FrameTelemetry, FrameProgress {
   readonly frameSeq: number;
   readonly passIndex: number;
   readonly width: number;

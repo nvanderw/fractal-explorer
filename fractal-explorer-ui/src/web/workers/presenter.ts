@@ -13,6 +13,7 @@ import {
   WORKER_RENDER_ACTIVITY,
   type WorkerRenderActivity,
 } from "../../core_worker/worker_api.ts";
+import { PassTracker } from "../../core_worker/worker_transport.ts";
 import { COOP_STEP_PUBLISHED_BIT, COOP_STEP_RUNNING_BIT } from "../runtime/wasm_abi_api.ts";
 import { WasmFrameSlot } from "../runtime/wasm_frame_slot.ts";
 import {
@@ -68,7 +69,12 @@ interface BootContext {
   readonly isThreaded: boolean;
 }
 
+declare const hasBandtableAssets: boolean;
+
 export class WebPresenterSession {
+  readonly #passes =
+    typeof hasBandtableAssets !== "undefined" && hasBandtableAssets ? new PassTracker() : undefined;
+
   readonly #postMessage: (message: PresenterOutgoingMessage) => void;
   readonly #scheduleRaf: (callback: (now: number) => void) => void;
   readonly #createSingleMemory: WasmMemoryFactory | undefined;
@@ -323,7 +329,10 @@ export class WebPresenterSession {
 
   #consumeSharedFrameSlot(runtime: PresenterRuntime): void {
     const consumed = runtime.frameSlot.consumeInto(runtime.presenter);
-    if (consumed && runtime.isThreaded) {
+    if (!consumed) return;
+    const checkpoint = this.#passes?.take(consumed, this.#lastSubmittedSeq);
+    if (checkpoint) this.#postMessage(checkpoint);
+    if (runtime.isThreaded) {
       this.#renderActive =
         !isFrameSettled(consumed, this.#lastSubmittedSeq)
         || this.#pendingCommands.length > 0
