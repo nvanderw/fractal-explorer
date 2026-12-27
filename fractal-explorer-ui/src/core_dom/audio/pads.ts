@@ -60,7 +60,7 @@ export class PadController {
 
     const sync = (): void => {
       listeners?.abort();
-      this.#stop("fade");
+      this.#stop();
       if (store.getSnapshot().pads === "on") {
         listeners = new AbortController();
         this.#listen(store, listeners.signal);
@@ -75,7 +75,7 @@ export class PadController {
     return (): void => {
       unsubscribe();
       listeners?.abort();
-      this.#stop("immediate");
+      this.#stop();
     };
   }
 
@@ -97,12 +97,14 @@ export class PadController {
   }
 
   #listen(store: AppStateStore, signal: AbortSignal): void {
+    // Keep the playback category stable across tab transitions, including the fade.
+    requestPlayback(signal);
     let resume = true;
 
     const hide = (): void => {
       if (!this.#foreground) return;
       resume = this.#session?.active ?? false;
-      this.#stop("immediate");
+      this.#stop();
     };
 
     const show = (): void => {
@@ -130,9 +132,9 @@ export class PadController {
     show();
   }
 
-  #stop(mode: "fade" | "immediate"): void {
+  #stop(): void {
     this.#foreground = undefined;
-    this.#session?.dispose(mode);
+    this.#session?.dispose();
     this.#session = undefined;
   }
 
@@ -180,7 +182,6 @@ class PadSession {
   public async start(): Promise<void> {
     const context = this.#context;
     const { signal } = this.#abort;
-    requestPlayback(signal);
     // Resume inside the enabling gesture, even if loading the synth takes a while.
     this.#setRunning(true);
     document.addEventListener(
@@ -240,27 +241,30 @@ class PadSession {
     this.#wake();
   }
 
-  public dispose(mode: "fade" | "immediate"): void {
+  public dispose(): void {
     this.#clearTimer();
-    this.#node?.port.close();
+    this.#abort.abort();
     const context = this.#context;
-    const gain = this.#output.gain;
-    if (mode === "immediate") {
-      // A hidden page may freeze before a fade timer runs. Cut the output before
-      // releasing the playback session and never reuse an interrupted worklet.
-      gain.cancelScheduledValues(context.currentTime);
-      gain.setValueAtTime(0, context.currentTime);
+
+    const close = (): void => {
       this.#output.disconnect();
       this.#node?.disconnect();
-      this.#abort.abort();
+      this.#node?.port.close();
       void context.close();
+    };
+
+    if (!this.#node || context.state !== "running") {
+      close();
       return;
     }
-    this.#abort.abort();
-    gain.setTargetAtTime(0, context.currentTime, 0.012);
-    globalThis.setTimeout(() => {
-      void context.close();
-    }, 90);
+
+    // Silence the graph on the audio clock even if the tab switcher freezes JS.
+    // Leave silent buffers downstream before tearing down the output device.
+    const now = context.currentTime;
+    const gain = this.#output.gain;
+    gain.setTargetAtTime(0, now, 0.003);
+    gain.setValueAtTime(0, now + 0.024);
+    globalThis.setTimeout(close, 90);
   }
 
   #wake(): void {
