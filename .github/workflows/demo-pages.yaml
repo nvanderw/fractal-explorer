@@ -30,16 +30,16 @@ jobs:
         with:
           persist-credentials: false
       - name: 🐸 Set up Node.js
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: 🐍 Set up Python
-        uses: ./.github/actions/setup-python
+        uses: $/.github/actions/setup-python
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           install-deps: "false"
       - name: 🦀 Set up Rust nightly for Wasm
-        uses: ./.github/actions/setup-rust
+        uses: $/.github/actions/setup-rust
         with:
           toolchain: ${{ env.RUST_NIGHTLY_TOOLCHAIN }}
           components: rust-src

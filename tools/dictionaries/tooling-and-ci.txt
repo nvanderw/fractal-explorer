@@ -28,6 +28,7 @@ nefrob
 nextest
 norecursedirs
 numstat
+nvanderw
 onexc
 opc
 plr
