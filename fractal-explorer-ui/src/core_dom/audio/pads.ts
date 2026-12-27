@@ -137,6 +137,23 @@ class PadSession {
   public async start(): Promise<void> {
     const context = this.#context;
     const { signal } = this.#abort;
+    requestPlayback(signal);
+    // Resume inside the enabling gesture, even if loading the synth takes a while.
+    this.#setRunning(true);
+    document.addEventListener(
+      "touchend",
+      () => {
+        // Safari can interrupt an active context without stopping our mix timer.
+        if (
+          !document.hidden
+          && (!this.#node || this.#timer !== undefined)
+          && context.state !== "running"
+        ) {
+          this.#setRunning(true);
+        }
+      },
+      { signal, passive: true, capture: true },
+    );
     document.addEventListener(
       "visibilitychange",
       () => {
@@ -148,7 +165,6 @@ class PadSession {
     const [, module] = await Promise.all([
       context.audioWorklet.addModule(toSafeUrl(DIRECTORY + "worklet.js")),
       loadModule(signal),
-      context.resume(),
     ]);
     if (signal.aborted) return;
     const node = new AudioWorkletNode(context, "bandtable", {
@@ -250,6 +266,17 @@ class PadSession {
     globalThis.clearInterval(this.#timer);
     this.#timer = undefined;
   }
+}
+
+function requestPlayback(signal: AbortSignal): void {
+  if (!("audioSession" in navigator)) return;
+  const session = navigator.audioSession;
+  if (!session || typeof session !== "object" || !("type" in session) || session.type !== "auto")
+    return;
+  session.type = "playback";
+  signal.addEventListener("abort", () => {
+    if (session.type === "playback") session.type = "auto";
+  });
 }
 
 async function loadModule(signal: AbortSignal): Promise<WebAssembly.Module> {
