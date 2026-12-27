@@ -23,10 +23,6 @@ export class PadEnvelope {
   #color = 0;
   #level = 0;
 
-  public get rendering(): boolean {
-    return this.#rendering;
-  }
-
   public setRendering(active: boolean, now: number): void {
     this.#rendering = active;
     this.move(0, now);
@@ -56,27 +52,36 @@ export class PadEnvelope {
 
 export class PadController {
   #session: PadSession | undefined = undefined;
+  #foreground: AppStateStore | undefined = undefined;
   #rendering = false;
 
   public bind(store: AppStateStore): () => void {
-    if (store.getSnapshot().pads === "on") this.#start(store);
-    const unsubscribe = store.subscribe((next, previous) => {
-      if (next.pads !== previous.pads) {
-        this.#stop();
-        if (next.pads === "on") {
-          this.#start(store);
-        }
+    let listeners: AbortController | undefined;
+
+    const sync = (): void => {
+      listeners?.abort();
+      this.#stop("fade");
+      if (store.getSnapshot().pads === "on") {
+        listeners = new AbortController();
+        this.#listen(store, listeners.signal);
       }
+    };
+
+    sync();
+    const unsubscribe = store.subscribe((next, previous) => {
+      if (next.pads !== previous.pads) sync();
       if (next.padVolume !== previous.padVolume) this.#session?.setVolume(next.padVolume);
     });
     return (): void => {
       unsubscribe();
-      this.#stop();
+      listeners?.abort();
+      this.#stop("immediate");
     };
   }
 
   public setRendering(active: boolean): void {
     this.#rendering = active;
+    if (active) this.#start();
     this.#session?.setRendering(active);
   }
 
@@ -85,17 +90,55 @@ export class PadController {
   }
 
   public navigate(message: ClientMessage): void {
-    if (this.#session && message.type === CLIENT_TRANSFORM_VIEW) {
-      this.#session.move(message.anchored?.logScale ?? 0);
+    if (message.type === CLIENT_TRANSFORM_VIEW) {
+      this.#start();
+      this.#session?.move(message.anchored?.logScale ?? 0);
     }
   }
 
-  #stop(): void {
-    this.#session?.dispose();
+  #listen(store: AppStateStore, signal: AbortSignal): void {
+    let resume = true;
+
+    const hide = (): void => {
+      if (!this.#foreground) return;
+      resume = this.#session?.active ?? false;
+      this.#stop("immediate");
+    };
+
+    const show = (): void => {
+      if (document.hidden || this.#foreground) return;
+      this.#foreground = store;
+      if (resume || this.#rendering) this.#start();
+    };
+
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) hide();
+        else show();
+      },
+      { signal },
+    );
+    globalThis.addEventListener("pagehide", hide, { signal });
+    globalThis.addEventListener("pageshow", show, { signal });
+    // Mobile tab switchers can take focus before the page becomes hidden.
+    if (navigator.maxTouchPoints > 0) {
+      globalThis.addEventListener("blur", hide, { signal });
+      globalThis.addEventListener("focus", show, { signal });
+      document.addEventListener("touchend", show, { signal, passive: true });
+    }
+    show();
+  }
+
+  #stop(mode: "fade" | "immediate"): void {
+    this.#foreground = undefined;
+    this.#session?.dispose(mode);
     this.#session = undefined;
   }
 
-  #start(store: AppStateStore): void {
+  #start(): void {
+    const store = this.#foreground;
+    if (!store || this.#session) return;
     const initial = store.getSnapshot();
 
     const fail = (): void => {
@@ -144,23 +187,11 @@ class PadSession {
       "touchend",
       () => {
         // Safari can interrupt an active context without stopping our mix timer.
-        if (
-          !document.hidden
-          && (!this.#node || this.#timer !== undefined)
-          && context.state !== "running"
-        ) {
+        if (!document.hidden && this.active && context.state !== "running") {
           this.#setRunning(true);
         }
       },
       { signal, passive: true, capture: true },
-    );
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (document.hidden) this.#sleep();
-        else if (this.#mix.rendering) this.move(0);
-      },
-      { signal },
     );
     const [, module] = await Promise.all([
       context.audioWorklet.addModule(toSafeUrl(DIRECTORY + "worklet.js")),
@@ -180,6 +211,10 @@ class PadSession {
     });
     if (document.hidden) this.#sleep();
     else this.move(0);
+  }
+
+  public get active(): boolean {
+    return !this.#node || this.#timer !== undefined;
   }
 
   public setVolume(percent: number): void {
@@ -205,12 +240,24 @@ class PadSession {
     this.#wake();
   }
 
-  public dispose(): void {
-    this.#abort.abort();
+  public dispose(mode: "fade" | "immediate"): void {
     this.#clearTimer();
     this.#node?.port.close();
     const context = this.#context;
-    this.#output.gain.setTargetAtTime(0, context.currentTime, 0.012);
+    const gain = this.#output.gain;
+    if (mode === "immediate") {
+      // A hidden page may freeze before a fade timer runs. Cut the output before
+      // releasing the playback session and never reuse an interrupted worklet.
+      gain.cancelScheduledValues(context.currentTime);
+      gain.setValueAtTime(0, context.currentTime);
+      this.#output.disconnect();
+      this.#node?.disconnect();
+      this.#abort.abort();
+      void context.close();
+      return;
+    }
+    this.#abort.abort();
+    gain.setTargetAtTime(0, context.currentTime, 0.012);
     globalThis.setTimeout(() => {
       void context.close();
     }, 90);
