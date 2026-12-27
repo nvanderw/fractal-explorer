@@ -10,6 +10,7 @@ void describe("Bandtable pad arrangement", () => {
     startChord(message => {
       messages.push(message);
     });
+    assert.deepEqual(messages[0], { type: "kernel", kernel: 1 });
     const play = messages.at(-1);
     assert.ok(play?.type === "play");
     const room = messages.filter(message => message.type === "reverb");

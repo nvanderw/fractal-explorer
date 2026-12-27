@@ -76,6 +76,7 @@ const SOFT = {
 
 // Church: enabled, wet, bass and treble decay in seconds, pre-delay, room size.
 const CHURCH = [1, 0.35, 4.5, 2.5, 0.035, 1.3];
+const FEJER = 1;
 const GAIN = 0;
 
 // A drone and three interchangeable pairs, all from D major pentatonic.
@@ -142,6 +143,7 @@ export class CheckpointBells {
 }
 
 export function startChord(send: Send): void {
+  send({ type: "kernel", kernel: FEJER });
   for (const [param, value] of CHURCH.entries()) {
     send({ type: "reverb", param, value });
   }

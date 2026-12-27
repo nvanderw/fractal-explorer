@@ -13,6 +13,7 @@ export interface PadNote {
 }
 
 export type PadMessage =
+  | { readonly type: "kernel"; readonly kernel: number }
   | { readonly type: "reverb"; readonly param: number; readonly value: number }
   | {
       readonly type: "param";
