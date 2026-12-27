@@ -91,13 +91,13 @@ const LAYERS = [
 // Bandtable Bell's 3.5:1 FM pair. Keep these voices muted between strikes:
 // a second play command would clear the sustaining chord and the room.
 const BELL = { 2: 0, 104: 1, 105: 3.5, 106: 0.36 };
-// A4, E5, B4, F-sharp 5 and D5 in the drone's tuning.
+// A5, E6, B5, F-sharp 6 and D6 in the drone's tuning.
 const BELLS = [
-  { sound: { ...BELL, 1: -0.22 }, ratios: [6], velocity: 0.48 },
-  { sound: { ...BELL, 1: 0.28 }, ratios: [9], velocity: 0.4 },
-  { sound: { ...BELL, 1: -0.12 }, ratios: [20 / 3], velocity: 0.46 },
-  { sound: { ...BELL, 1: -0.32 }, ratios: [10], velocity: 0.38 },
-  { sound: { ...BELL, 1: 0.16 }, ratios: [8], velocity: 0.44 },
+  { sound: { ...BELL, 1: -0.22 }, ratios: [12], velocity: 0.48 },
+  { sound: { ...BELL, 1: 0.28 }, ratios: [18], velocity: 0.4 },
+  { sound: { ...BELL, 1: -0.12 }, ratios: [40 / 3], velocity: 0.46 },
+  { sound: { ...BELL, 1: -0.32 }, ratios: [20], velocity: 0.38 },
+  { sound: { ...BELL, 1: 0.16 }, ratios: [16], velocity: 0.44 },
 ];
 
 export class CheckpointBells {

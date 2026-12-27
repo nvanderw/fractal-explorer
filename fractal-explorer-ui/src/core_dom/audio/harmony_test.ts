@@ -22,7 +22,7 @@ void describe("Bandtable pad arrangement", () => {
     assert.equal(notes.filter(note => note.patch < 4).length, 8);
     assert.deepEqual(
       notes.slice(8).map(note => note[FREQUENCY]),
-      [6, 9, 20 / 3, 10, 8].map(ratio => (220 / 3) * ratio),
+      [6, 9, 20 / 3, 10, 8].map(ratio => (440 / 3) * ratio),
     );
     const gains = messages.filter(message => message.type === "param" && message.param === 0);
     assert.equal(gains.length, 9);
