@@ -200,6 +200,7 @@ function withControllerHarness(
   pane.id = "settings-pane";
   pane.classList.add("hidden");
   for (const id of [
+    "sound-settings",
     "panel-theme-settings",
     "display-settings",
     "fractal-settings",

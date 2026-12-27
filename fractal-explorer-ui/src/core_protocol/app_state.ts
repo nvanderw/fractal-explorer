@@ -74,6 +74,8 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
       background: DEFAULT_PANEL_BACKGROUND_COLOR,
       foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     },
+    pads: "off",
+    padVolume: 35,
     highDpi: true,
     indicators: DEFAULT_INDICATOR_SETTINGS,
     fractal: cloneFractal(init.fractal),
@@ -190,6 +192,16 @@ export class AppStateStore {
       return;
     }
     this.#commit({ ...this.#state, panelTheme: nextTheme }, "local");
+  }
+
+  public setPads(pads: AppStateSnapshot["pads"]): void {
+    if (this.#state.pads === pads) return;
+    this.#commit({ ...this.#state, pads }, "local");
+  }
+
+  public setPadVolume(padVolume: number): void {
+    if (this.#state.padVolume === padVolume) return;
+    this.#commit({ ...this.#state, padVolume }, "local");
   }
 
   public setHighDpi(highDpi: boolean): void {

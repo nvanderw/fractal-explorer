@@ -1,3 +1,4 @@
+import { HAS_PADS, PadController } from "../core_dom/audio/pads.ts";
 import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
 import { getDevicePixelRatio } from "../core_dom/viewport.ts";
 import { createWakeLockController } from "../core_dom/wake_lock.ts";
@@ -115,12 +116,14 @@ function bindPresenterLifecycle(options: {
 }): void {
   const transport = createWorkerRenderTransport(options.presenter);
   const wakeLock = createWakeLockController();
+  const pads = HAS_PADS ? new PadController() : undefined;
   let initialized = false;
 
   options.presenter.addEventListener("message", (event: MessageEvent<unknown>) => {
     const activityMessage = parseWorkerRenderActivity(event.data);
     if (activityMessage) {
       wakeLock.setActive(activityMessage.active);
+      pads?.setRendering(activityMessage.active);
       return;
     }
     if (isWebSpawnComputeWorkersMessage(event.data)) {
@@ -145,6 +148,7 @@ function bindPresenterLifecycle(options: {
     }
     const store = new AppStateStore(createInitialAppState(ready.init));
     mountExplorerUi({
+      pads,
       store,
       transport,
       viewportStage: options.viewportStage,

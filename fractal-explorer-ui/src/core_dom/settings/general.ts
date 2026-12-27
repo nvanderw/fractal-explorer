@@ -1,11 +1,13 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot, type PanelThemeState } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
+import { HAS_PADS } from "../audio/pads.ts";
 import { type Viewport } from "../viewport.ts";
 import {
   createCheckboxSettingRow,
   createColorSettingRow,
   createSliderSetting,
+  createStatusNote,
 } from "./controls_dom.ts";
 
 export function mountGeneralSettings(
@@ -21,6 +23,7 @@ export function mountGeneralSettings(
     "Required general settings elements not found in the DOM",
   );
 
+  const sound = HAS_PADS ? mountSoundSettings(store, signal) : undefined;
   const syncTheme = mountPanelThemeSettings(panelThemeSettings, store, signal);
   const highDpiControl = createCheckboxSettingRow(
     "HiDPI (Native Pixels):",
@@ -34,9 +37,47 @@ export function mountGeneralSettings(
 
   return {
     sync: (state: AppStateSnapshot): void => {
+      sound?.sync(state);
       syncTheme(state.panelTheme);
       highDpiControl.sync(state.highDpi);
       viewport.setHighDpi(state.highDpi);
+    },
+  };
+}
+
+function mountSoundSettings(store: AppStateStore, signal: AbortSignal): AppStateView {
+  const group = document.querySelector<HTMLFieldSetElement>("#sound-settings");
+  assert(group, "Missing sound settings");
+  const pads = createCheckboxSettingRow(
+    "Ambient pads",
+    false,
+    enabled => {
+      store.setPads(enabled ? "on" : "off");
+    },
+    signal,
+  );
+  const volume = createSliderSetting(
+    "Volume (%)",
+    { min: 0, max: 100, step: 1 },
+    store.getSnapshot().padVolume,
+    value => {
+      store.setPadVolume(value);
+    },
+    signal,
+  );
+  const note = createStatusNote("");
+  note.setAttribute("role", "status");
+  group.append(pads.element, volume.element, note);
+  group.classList.remove("hidden");
+  return {
+    sync: state => {
+      pads.sync(state.pads === "on");
+      volume.sync(state.padVolume);
+      const message =
+        state.pads === "unavailable"
+          ? "Sound couldn't start. Check browser audio permissions and try again."
+          : "Zoom to shift the harmony. The pads fade when rendering settles.";
+      if (note.textContent !== message) note.textContent = message;
     },
   };
 }

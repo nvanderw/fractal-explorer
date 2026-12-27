@@ -15,6 +15,7 @@ import {
 } from "../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../core_protocol/render_transport.ts";
 import { type OverlayResize } from "../core_protocol/transport_api.ts";
+import { PadController } from "./audio/pads.ts";
 import { mountExplorerUi } from "./explorer_ui.ts";
 
 type GenericListener = (event: unknown) => void;
@@ -236,6 +237,7 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   settingsPane.id = "settings-pane";
   settingsPane.classList.add("hidden");
   for (const sectionId of [
+    "sound-settings",
     "panel-theme-settings",
     "display-settings",
     "fractal-settings",
@@ -348,6 +350,7 @@ void describe("mountExplorerUi", () => {
     try {
       const store = new AppStateStore(createInitialAppState(SAMPLE_INIT));
       const dispose = mountExplorerUi({
+        pads: new PadController(),
         store,
         transport,
         viewportStage: fixture.stage as unknown as HTMLElement,

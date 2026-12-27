@@ -64,6 +64,7 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
       background: DEFAULT_PANEL_BACKGROUND_COLOR,
       foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     });
+    assert.equal(initial.pads, "off");
     assert.equal(initial.highDpi, true);
     assert.deepEqual(initial.lastJulia, { cx: DEFAULT_JULIA_CX, cy: DEFAULT_JULIA_CY });
     assert.equal(initial.selectedColorIndex, 1);
@@ -168,8 +169,12 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
 
     store.setPanelTheme({ opacity: 60 });
     store.setHighDpi(false);
+    store.setPads("on");
+    store.setPadVolume(23);
     store.selectColorIndex(0);
     store.applyServerInit(makeServerInit({ maxIterations: 512 }));
+    assert.equal(store.getSnapshot().pads, "on");
+    assert.equal(store.getSnapshot().padVolume, 23);
     assert.equal(clientMessages.length, 0);
     assert.equal(indicatorMessages.length, 0);
 

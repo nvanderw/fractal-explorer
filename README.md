@@ -136,6 +136,20 @@ launch:
     Duration (`0–4000 ms`).
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
+### Optional live sound
+
+In **Settings → General**, turn on **Ambient pads** and adjust **Volume**. Zoom in and out to blend
+the upper voices over a sustained fifth. Movement and rendering keep the pads sounding. When the
+image settles, the voices fade and the stereo Church reverb rings out. Switching tabs suspends the
+synth. Sound starts off on each page load.
+
+Both UI builds look for Bandtable `web-v0.1.0` in the sibling `../bandtable/web/dist` directory.
+Alternatively, set `BANDTABLE_DIST` to the release's `dist` directory before building. Vite checks
+the two asset hashes and bundles `bandtable.wasm` and `worklet.js` locally. The resulting demo
+includes the private synth. Set `BANDTABLE_DIST` to an empty string to omit it. Builds without the
+sibling directory or an explicit path omit sound automatically. Use localhost or HTTPS for
+AudioWorklet playback.
+
 ## Just Recipes
 
 | Recipe                                 | Description                                                                                                                                                        |

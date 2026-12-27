@@ -59,7 +59,7 @@ void describe("createUiViteConfig", () => {
     assert.deepEqual(config.server.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
     assert.deepEqual(config.preview?.headers, CROSS_ORIGIN_ISOLATION_HEADERS);
     assert.equal(config.publicDir, false);
-    assert.equal(config.plugins?.length, 2);
+    assert.equal(config.plugins?.length, config.define?.["hasBandtableAssets"] ? 3 : 2);
     assert.equal(config.plugins[1], customPlugin);
 
     const noCoi = createUiViteConfig({

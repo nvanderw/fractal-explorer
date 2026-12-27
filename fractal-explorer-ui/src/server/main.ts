@@ -1,3 +1,4 @@
+import { HAS_PADS, PadController } from "../core_dom/audio/pads.ts";
 import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
 import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
 import { getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
@@ -36,6 +37,7 @@ const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 const worker = new Worker(new URL("workers/client.ts", import.meta.url), { type: "module" });
 const transport = createWorkerRenderTransport(worker);
 const wakeLock = createWakeLockController();
+const pads = HAS_PADS ? new PadController() : undefined;
 let store: AppStateStore | undefined = undefined;
 
 const connectionPill = createActionStatusPill(() => {
@@ -61,6 +63,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   const activityMessage = parseWorkerRenderActivity(event.data);
   if (activityMessage) {
     wakeLock.setActive(activityMessage.active);
+    pads?.setRendering(activityMessage.active);
     return;
   }
   const statusMessage = parseConnectionStatus(event.data);
@@ -72,7 +75,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   connectionController.handleConnected();
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
-    mountExplorerUi({ store, transport, viewportStage });
+    mountExplorerUi({ pads, store, transport, viewportStage });
     return;
   }
   store.applyServerInit(message);

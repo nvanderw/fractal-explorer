@@ -2,6 +2,7 @@ import { type AppStateStore } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { ExplorerCommands } from "../core_protocol/explorer_commands.ts";
 import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { type PadController } from "./audio/pads.ts";
 import { createShortcutsDialog } from "./hud/shortcuts_dialog_dom.ts";
 import { HudSurfaceCoordinator } from "./hud/surface_coordinator.ts";
 import { initializeKeyboardController } from "./input/keyboard_controller.ts";
@@ -11,6 +12,7 @@ import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport } from "./viewport.ts";
 
 export interface MountExplorerUiOptions {
+  readonly pads?: PadController | undefined;
   readonly store: AppStateStore;
   readonly transport: RenderTransport;
   readonly viewportStage: HTMLElement;
@@ -19,19 +21,26 @@ export interface MountExplorerUiOptions {
 }
 
 export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
+  const { pads } = options;
+  const disposeSound = pads?.bind(options.store);
+  const navigation: RenderTransport = pads
+    ? {
+        ...options.transport,
+        sendClientMessage(message) {
+          options.transport.sendClientMessage(message);
+          pads.navigate(message);
+        },
+      }
+    : options.transport;
   const viewport = new Viewport(options.transport, options.maxPixels);
   // Register pointer marquee Escape handling before HudSurfaceCoordinator so cancelling an
   // active marquee prevents Escape from dismissing an open panel.
-  const disposePointer = initializePointerController(
-    options.transport,
-    options.viewportStage,
-    viewport,
-  );
+  const disposePointer = initializePointerController(navigation, options.viewportStage, viewport);
   const commands = new ExplorerCommands(options.store, options.transport);
   const { surfaces, disposeHud } = mountHudSurfaces(commands);
 
   const disposeKeyboard = initializeKeyboardController(
-    options.transport,
+    navigation,
     options.viewportStage,
     viewport,
     {
@@ -49,6 +58,7 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
     ...(options.threadsNotice ? { threadsNotice: options.threadsNotice } : {}),
   });
   return (): void => {
+    disposeSound?.();
     disposeSettings();
     disposeKeyboard();
     disposeHud();

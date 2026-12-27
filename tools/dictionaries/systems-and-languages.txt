@@ -10,6 +10,7 @@ asyncness
 autobins
 autoexamples
 avx
+bandtable
 bfs
 blit
 blits

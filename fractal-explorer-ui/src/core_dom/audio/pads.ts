@@ -1,0 +1,247 @@
+import { type AppStateStore } from "../../core_protocol/app_state.ts";
+import { CLIENT_TRANSFORM_VIEW, type ClientMessage } from "../../core_protocol/protocol_api.ts";
+import { toSafeUrl } from "../safe_url.ts";
+import { mixChord, startChord } from "./harmony.ts";
+
+declare const hasBandtableAssets: boolean;
+export const HAS_PADS: boolean = typeof hasBandtableAssets !== "undefined" && hasBandtableAssets;
+
+const DIRECTORY = "./assets/bandtable-0.1.0/";
+const TICK_MS = 50;
+const ATTACK_SECONDS = 1.8;
+const HOLD_SECONDS = 2;
+const RELEASE_SECONDS = 5;
+const TAIL_SECONDS = 5;
+
+// Time is measured on the audio clock, which pauses along with the worklet.
+export class PadEnvelope {
+  #rendering = false;
+  #lastMotion = 0;
+  #lastTick = 0;
+  #target = 0;
+  #color = 0;
+  #level = 0;
+
+  public get rendering(): boolean {
+    return this.#rendering;
+  }
+
+  public setRendering(active: boolean, now: number): void {
+    this.#rendering = active;
+    this.move(0, now);
+  }
+
+  public move(zoom: number, now: number): void {
+    // Limit the queued change so even a long pinch settles promptly.
+    this.#target =
+      this.#color + Math.max(-Math.PI, Math.min(Math.PI, this.#target - this.#color + zoom));
+    this.#lastMotion = now;
+  }
+
+  public sample(now: number): { readonly level: number; readonly color: number } | undefined {
+    const elapsed = this.#rendering ? 0 : now - this.#lastMotion;
+    const delta = now - this.#lastTick;
+    this.#lastTick = now;
+    const fall = Math.min(delta, Math.max(0, elapsed - HOLD_SECONDS));
+    this.#level = Math.max(
+      0,
+      Math.min(1, this.#level + (delta - fall) / ATTACK_SECONDS) - fall / RELEASE_SECONDS,
+    );
+    this.#color += (this.#target - this.#color) * (1 - Math.exp(-delta * 0.7));
+    if (elapsed >= HOLD_SECONDS + RELEASE_SECONDS + TAIL_SECONDS) return undefined;
+    return { level: this.#level, color: this.#color };
+  }
+}
+
+export class PadController {
+  #session: PadSession | undefined = undefined;
+  #rendering = false;
+
+  public bind(store: AppStateStore): () => void {
+    if (store.getSnapshot().pads === "on") this.#start(store);
+    const unsubscribe = store.subscribe((next, previous) => {
+      if (next.pads !== previous.pads) {
+        this.#stop();
+        if (next.pads === "on") {
+          this.#start(store);
+        }
+      }
+      if (next.padVolume !== previous.padVolume) this.#session?.setVolume(next.padVolume);
+    });
+    return (): void => {
+      unsubscribe();
+      this.#stop();
+    };
+  }
+
+  public setRendering(active: boolean): void {
+    this.#rendering = active;
+    this.#session?.setRendering(active);
+  }
+
+  public navigate(message: ClientMessage): void {
+    if (this.#session && message.type === CLIENT_TRANSFORM_VIEW) {
+      this.#session.move(message.anchored?.logScale ?? 0);
+    }
+  }
+
+  #stop(): void {
+    this.#session?.dispose();
+    this.#session = undefined;
+  }
+
+  #start(store: AppStateStore): void {
+    const initial = store.getSnapshot();
+
+    const fail = (): void => {
+      store.setPads("unavailable");
+    };
+
+    try {
+      const session = new PadSession(fail);
+      this.#session = session;
+      session.setVolume(store.getSnapshot().padVolume);
+      session.setRendering(this.#rendering);
+      void session.start().catch(() => {
+        if (this.#session === session) fail();
+      });
+    } catch {
+      // Wait until all views have seen the enabling commit before rolling it back.
+      globalThis.queueMicrotask(() => {
+        if (store.getSnapshot() === initial) fail();
+      });
+    }
+  }
+}
+
+class PadSession {
+  readonly #mix = new PadEnvelope();
+  readonly #context = new AudioContext();
+  readonly #output = this.#context.createGain();
+  readonly #abort = new AbortController();
+  readonly #fail: () => void;
+  #node: AudioWorkletNode | undefined = undefined;
+  #timer: number | undefined = undefined;
+  #volume = 0;
+
+  constructor(fail: () => void) {
+    this.#fail = fail;
+  }
+
+  public async start(): Promise<void> {
+    const context = this.#context;
+    const { signal } = this.#abort;
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) this.#sleep();
+        else if (this.#mix.rendering) this.move(0);
+      },
+      { signal },
+    );
+    const [, module] = await Promise.all([
+      context.audioWorklet.addModule(toSafeUrl(DIRECTORY + "worklet.js")),
+      loadModule(signal),
+      context.resume(),
+    ]);
+    if (signal.aborted) return;
+    const node = new AudioWorkletNode(context, "bandtable", {
+      numberOfInputs: 0,
+      outputChannelCount: [2],
+      processorOptions: { module, sampleRate: context.sampleRate },
+    });
+    this.#node = node;
+    node.addEventListener("processorerror", this.#fail, { signal });
+    node.connect(this.#output).connect(context.destination);
+    startChord(message => {
+      node.port.postMessage(message);
+    });
+    if (document.hidden) this.#sleep();
+    else this.move(0);
+  }
+
+  public setVolume(percent: number): void {
+    this.#volume = percent * 0.01;
+    if (this.#timer !== undefined) {
+      this.#output.gain.setTargetAtTime(this.#volume, this.#context.currentTime, 0.04);
+    }
+  }
+
+  public setRendering(active: boolean): void {
+    this.#mix.setRendering(active, this.#context.currentTime);
+    this.#wake();
+  }
+
+  public move(zoom: number): void {
+    this.#mix.move(zoom, this.#context.currentTime);
+    this.#wake();
+  }
+
+  public dispose(): void {
+    this.#abort.abort();
+    this.#clearTimer();
+    this.#node?.port.close();
+    const context = this.#context;
+    this.#output.gain.setTargetAtTime(0, context.currentTime, 0.012);
+    globalThis.setTimeout(() => {
+      void context.close();
+    }, 90);
+  }
+
+  #wake(): void {
+    if (!this.#node || document.hidden || this.#timer !== undefined) return;
+    // Suspension freezes the synth mid-chord, including any ringing reflections.
+    const now = this.#context.currentTime;
+    const gain = this.#output.gain;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(0, now);
+    gain.setTargetAtTime(this.#volume, now, 0.32);
+    this.#setRunning(true);
+    const port = this.#node.port;
+    this.#timer = globalThis.setInterval(() => {
+      this.#update(port);
+    }, TICK_MS);
+  }
+
+  #update(port: MessagePort): void {
+    const now = this.#context.currentTime;
+    const mix = this.#mix.sample(now);
+    if (!mix) {
+      this.#sleep();
+      return;
+    }
+    // Fade the voices before the reverb so its tail rings out.
+    mixChord(
+      message => {
+        port.postMessage(message);
+      },
+      mix.color,
+      now,
+      mix.level,
+    );
+  }
+
+  #sleep(): void {
+    this.#clearTimer();
+    this.#setRunning(false);
+  }
+
+  #setRunning(running: boolean): void {
+    const context = this.#context;
+    const change = running ? context.resume() : context.suspend();
+    void change.catch(() => {
+      if (!this.#abort.signal.aborted) this.#fail();
+    });
+  }
+
+  #clearTimer(): void {
+    globalThis.clearInterval(this.#timer);
+    this.#timer = undefined;
+  }
+}
+
+async function loadModule(signal: AbortSignal): Promise<WebAssembly.Module> {
+  const response = await globalThis.fetch(toSafeUrl(DIRECTORY + "bandtable.wasm"), { signal });
+  if (!response.ok) throw new Error("Could not load the pad synthesizer");
+  return WebAssembly.compile(await response.arrayBuffer());
+}

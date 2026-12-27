@@ -25,6 +25,8 @@ export interface JuliaParams {
 
 export interface AppStateSnapshot {
   readonly panelTheme: PanelThemeState;
+  readonly pads: "off" | "on" | "unavailable";
+  readonly padVolume: number;
   readonly highDpi: boolean;
   readonly indicators: IndicatorSettings;
   readonly fractal: FractalDescriptor;
